@@ -146,6 +146,11 @@ h2{font-size:26px;font-weight:900;margin:6px 0 2px}
 .name-in:focus{outline:none;box-shadow:0 0 0 2.5px var(--ink),var(--sh)}
 .hello{display:inline-flex;align-items:center;gap:7px;background:var(--card);box-shadow:var(--sh);border-radius:999px;height:34px;padding:0 12px 0 6px;font-weight:900;font-size:14px;margin-bottom:12px}.hello i{width:24px;height:24px;border-radius:8px;display:grid;place-items:center;color:#fff;font-style:normal;font-size:12px}.hello .ic{width:14px;height:14px;color:var(--soft)}
 .best .ic{width:14px;height:14px;vertical-align:-2px}.chips .ic{width:15px;height:15px}
+.ogsw{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);box-shadow:var(--sh);border-radius:20px;padding:12px 14px;margin:12px 0 2px}
+.ogsw span{flex:1}.ogsw b{display:block;font-size:15px;font-weight:900}.ogsw em{display:block;font-style:normal;font-size:12.5px;font-weight:700;color:var(--soft);margin-top:2px}
+.sw{flex:none;width:46px;height:28px;border-radius:14px;background:#ddd6c8;position:relative;transition:background .25s}
+.sw::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .3s cubic-bezier(.2,1.4,.4,1)}
+.sw.on{background:var(--ink)}.sw.on::after{transform:translateX(18px)}
 .err{min-height:18px;margin-top:10px;font-size:13.5px;font-weight:800;color:#d8574a}
 .avatar{width:64px;height:64px;border-radius:20px;margin:12px auto 10px;display:grid;place-items:center;color:#fff;font-size:28px;font-weight:900;box-shadow:var(--sh)}
 .synced{display:inline-flex;align-items:center;gap:7px;margin-top:12px;background:var(--card);box-shadow:var(--sh);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:800}.synced .ic{width:17px;height:17px;color:#58a76c}
@@ -403,7 +408,7 @@ function newGame(fresh,opts){
     B:{x0,y0,x1:x0+w0,y1:y0+h0}};
   S.prevBest=daily?(stats.daily[daily]||0):(stats.cityBest[city.id]||0);S.target=opts.target||0;S.xp0=stats.trips;
   S.town=!!city.town;S.limitless=!!city.limitless;S.endless=!!(city.endless||city.limitless);S.ready=true;
-  S.towns=[];
+  S.towns=[];S.og=opts.og!==undefined?!!opts.og:ogMode;   // OG mode: shops stay put, no moving buildings
   S.DB={...S.B};
   genWater(city.gen);genTrees();
   spawnDest(0);spawnHouse(0);spawnHouse(0);
@@ -733,6 +738,7 @@ function refuseTurn(h,why){
 const RING=[[1,0],[1,1],[0,1],[-1,1],[-1,0],[-1,-1],[0,-1],[1,-1]];   // clockwise from east
 const ringCell=(i,k)=>{const [dx,dy]=RING[((k%8)+8)%8],x=X(i)+dx,y=Y(i)+dy;return x<0||y<0||x>=COLS||y>=ROWS?-1:y*COLS+x;};
 function tapTurn(h){
+  if(S.og&&h.kind==='d'){sfx.deny();h.noT=RT;toast('Shops can’t turn in OG mode');return false;}
   let k0=RING.findIndex((_,k)=>ringCell(h.i,k)===h.door);if(k0<0)k0=0;
   const st=h.kind==='d'?2:1;
   for(let k=st;k<8;k+=st){const j=ringCell(h.i,k0+k);if(j>=0&&!turnBlock(h,j)){turnHouse(h,j);return true;}}
@@ -1104,7 +1110,7 @@ function serialize(){
     houses:S.houses.map(h=>[h.i,h.door,h.color,f(h.timer,2)]),
     dests:S.dests.map(d=>[d.i,d.door,d.color,d.pending,f(d.stress,3),d.served|0]),
     trees:S.trees.map(t=>[t.i,f(t.dx,2),f(t.dy,2),f(t.r,3)]),
-    houseT:f(S.houseT,2),destT:f(S.destT,2),B:{...S.B},towns:(S.towns||[]).map(t=>[f(t.x,2),f(t.y,2),String(t.name).slice(0,24)]),speed:S.speed,wantColor:!!S.wantColor,target:S.target||0,prevBest:S.prevBest||0,bestShown:!!S.bestShown,beaten:!!S.beaten};
+    houseT:f(S.houseT,2),destT:f(S.destT,2),B:{...S.B},og:S.og?1:0,towns:(S.towns||[]).map(t=>[f(t.x,2),f(t.y,2),String(t.name).slice(0,24)]),speed:S.speed,wantColor:!!S.wantColor,target:S.target||0,prevBest:S.prevBest||0,bestShown:!!S.bestShown,beaten:!!S.beaten};
 }
 function validSave(o){
   const c=o&&o.cols!==undefined?o.cols:8;   // saves from before the bigger world are 8 wide
@@ -1128,6 +1134,7 @@ function loadGame(o){
     houseT:num(o.houseT)||6,destT:num(o.destT)||6,over:false,overD:null,paused:false,reward:false,speed:o.speed===2?2:1,wantColor:!!o.wantColor,target:Math.max(0,int(o.target)),prevBest:Math.max(0,int(o.prevBest)),bestShown:!!o.bestShown,beaten:!!o.beaten,xp0:stats.trips,
     B:{x0:clamp(int(o.B&&o.B.x0),0,COLS-1),y0:clamp(int(o.B&&o.B.y0),0,o.rows-1),x1:clamp(int(o.B&&o.B.x1),1,COLS),y1:clamp(int(o.B&&o.B.y1),1,o.rows)}};
   S.town=!!city.town;S.limitless=!!city.limitless;S.endless=!!(city.endless||city.limitless);S.ready=true;
+  S.og=!!o.og;
   S.towns=Array.isArray(o.towns)?o.towns.filter(t=>Array.isArray(t)&&isFinite(t[0])&&isFinite(t[1])).map(t=>({x:+t[0],y:+t[1],name:String(t[2]||'Town')})):[];
   S.DB={...S.B};
   const a=Array.isArray(o.adj)?o.adj:[];
@@ -1523,7 +1530,11 @@ function cityRow(c,i){
 }
 function showCities(){
   startView='cities';
-  openModal('<div class="kicker">Choose a city</div><div class="scroll">'+CITIES.map(cityRow).join('')+'</div><button class="link" id="back">Back</button>');
+  openModal('<div class="kicker">Choose a city</div>'+
+    '<button class="ogsw" id="ogSw" role="switch" aria-checked="'+ogMode+'"><span><b>OG mode</b><em>Shops stay put · no moving buildings</em></span><i class="sw'+(ogMode?' on':'')+'"></i></button>'+
+    '<div class="scroll">'+CITIES.map(cityRow).join('')+'</div><button class="link" id="back">Back</button>');
+  $('ogSw').onclick=()=>{audio();ogMode=!ogMode;try{localStorage.setItem('routes-og',ogMode?'1':'0');}catch(e){}
+    $('ogSw').setAttribute('aria-checked',ogMode);$('ogSw').querySelector('.sw').classList.toggle('on',ogMode);toast(ogMode?'OG mode on':'OG mode off');};
   $('modal').querySelectorAll('.city').forEach(b=>b.onclick=()=>{
     const c=cityById(b.dataset.city);if(!cityUnlocked(c)){anim(b.id||'modal','shake');toast('Reach '+c.need[1]+' trips in '+cityById(c.need[0]).name+' to unlock');return;}
     audio();onStart=false;startView='home';newGame(true,{city:c.id});closeModal();toast(c.name);
@@ -1545,7 +1556,7 @@ function showHelp(){
   startView='help';
   openModal('<div class="kicker">How to play</div><ul class="tips"><li><i>'+ICON.road+'</i>Drag from a house&rsquo;s driveway to the building of the same colour.</li>'+
     '<li><i>'+ICON.road+'</i>Tap a house or shop, or drag out of it, to turn its driveway. Houses can even face diagonally.</li>'+
-    '<li><i>'+ICON.road+'</i>Hold a house or building, then drag it somewhere else to move it.</li>'+
+    '<li><i>'+ICON.road+'</i>Hold a house or building, then drag it somewhere else to move it (not in OG mode).</li>'+
     '<li><i>'+ICON.bridge+'</i>Drag across water to build a bridge.</li>'+
     '<li><i>'+ICON.mway+'</i>Earn motorways, lights and roundabouts weekly, or buy them with road tiles in the shop.</li>'+
     '<li><i>'+ICON.erase+'</i>Erase roads to get the tiles back, or tap undo.</li></ul><button class="primary" id="back">Got it</button>');
@@ -1809,7 +1820,7 @@ function stroke(){
     if(sx&&sy&&((S.bld[c]&&S.bld[c].door!==lastCur)||(S.bld[lastCur]&&S.bld[lastCur].door!==c)||!crossOK(lastCur,c)))c=ax>ay?lastCur+sx:lastCur+sy*COLS;
     const fd=j=>Math.hypot(wx-(X(j)+.5),wy-(Y(j)+.5));
     if(S.bld[lastCur]){
-      if(prevCur<0){
+      if(prevCur<0&&!(S.og&&S.bld[lastCur].kind==='d')){   // OG mode: a shop keeps its driveway
         const h=S.bld[lastCur];
         if(Math.max(ax,ay)<.72)break;
         // the drag's direction picks one of the 8 tiles around a house (4 sides for a shop); if that one is blocked, try its neighbours
@@ -1856,7 +1867,7 @@ cv.addEventListener('pointerdown',e=>{
   const zoomed=camMode==='hold'||camMode==='draw'||Z>bz*1.05;
   drawing=true;armed=false;strokeN=0;lastCell=-1;lastCur=-1;prevCur=-1;skipB=-1;
   pend={c,sx:e.clientX,sy:e.clientY,zoomed,t0:RT};
-  if(c>=0&&S.bld[c]&&!S.over){const p=pend,b=S.bld[c];p.holdB=b;p.t0=RT;later(()=>{if(pend===p&&drawing&&!armed&&ptrs.size===1&&S.bld[b.i]===b){const [mx,my]=toWorld(fing.x,fing.y);startMove(b,mx,my);}},HOLD_MS);}
+  if(c>=0&&S.bld[c]&&!S.over&&!S.og){const p=pend,b=S.bld[c];p.holdB=b;p.t0=RT;later(()=>{if(pend===p&&drawing&&!armed&&ptrs.size===1&&S.bld[b.i]===b){const [mx,my]=toWorld(fing.x,fing.y);startMove(b,mx,my);}},HOLD_MS);}
   anc={wx,wy,sx:e.clientX,sy:e.clientY,z:zoomed?Math.max(Z,bz*1.2):Math.max(bz*1.2,Math.min(bz*1.6,84)),t:RT};
   fing.x=e.clientX;fing.y=e.clientY;camMode='draw';
 });
@@ -2186,6 +2197,7 @@ function updLinks(){   // which houses can't reach a shop of their colour yet
   for(const h of S.houses){const ok=!!route(h.i,b=>b&&b.kind==='d'&&b.color===h.color);
     if(ok)h.unT=0;else if(!h.unT)h.unT=RT;}
 }
+let ogMode=false;try{ogMode=localStorage.getItem('routes-og')==='1';}catch(e){}
 let hintDone=false;try{hintDone=!!localStorage.getItem('routes-hint');}catch(e){}
 function hintOn(){
   if(hintDone||!S||S.over||modalOpen||onStart||!S.houses.length||S.t<1.2)return false;
@@ -2372,7 +2384,7 @@ function syncHud(force){
    if(hud.tgt!==txt+tg){hud.tgt=txt+tg;el.textContent=txt;el.classList.toggle('show',!!tg);el.classList.toggle('won',!!S.beaten);}}
   if(setText('score',S.score)===2)anim('scoreP','bump');
   setText('day',DAYS[Math.min(6,Math.floor(S.weekT/(WEEK/7)))]);
-  setText('wk','Week '+S.week);
+  setText('wk','Week '+S.week+(S.og?' · OG':''));
   const off=+(94.25*(1-S.weekT/WEEK)).toFixed(1);
   if(hud.arc!==off){hud.arc=off;$('arc').style.strokeDashoffset=off;}
   for(const [id,v,t,k] of [['nRoad',S.pieces,'tRoad'],['nBridge',S.bridges,'tBridge'],['nRound',S.rounds,'tRound','round'],['nMway',S.mways,'tMway','mway'],['nLight',S.lights,'tLight','light']]){
