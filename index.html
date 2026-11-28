@@ -151,6 +151,9 @@ h2{font-size:26px;font-weight:900;margin:6px 0 2px}
 .sw{flex:none;width:46px;height:28px;border-radius:14px;background:#ddd6c8;position:relative;transition:background .25s}
 .sw::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.18);transition:transform .3s cubic-bezier(.2,1.4,.4,1)}
 .sw.on{background:var(--ink)}.sw.on::after{transform:translateX(18px)}
+body.menu #top,body.menu #tray,body.menu .mini-col,body.menu #growTag,body.menu #hint{opacity:0!important;pointer-events:none}
+#top,#tray,.mini-col{transition:opacity .45s}
+.tips i .ic.tip{width:21px;height:21px;color:var(--ink)}
 .err{min-height:18px;margin-top:10px;font-size:13.5px;font-weight:800;color:#d8574a}
 .avatar{width:64px;height:64px;border-radius:20px;margin:12px auto 10px;display:grid;place-items:center;color:#fff;font-size:28px;font-weight:900;box-shadow:var(--sh)}
 .synced{display:inline-flex;align-items:center;gap:7px;margin-top:12px;background:var(--card);box-shadow:var(--sh);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:800}.synced .ic{width:17px;height:17px;color:#58a76c}
@@ -505,7 +508,15 @@ function pickRelaxed(preds){for(let lv=0;lv<(S&&mapFull()?4:3);lv++)for(const p 
 const TOWN_R=7.5,TOWN_SEP=15,TOWN_GAP=6,TOWN_HOMES=14;
 const TOWN_NAMES=['Ashford','Brookvale','Clifton','Dunmore','Elmstead','Fairhaven','Glenwood','Harrowgate','Ivybridge','Kingsley','Larkfield','Millbrook'];
 let TT=-1,TTother=[];   // the town a building is being placed in, and other towns' buildings
-function ensureTowns(){if(!S.towns)S.towns=[];if(!S.towns.length){const B=S.B;S.towns.push({x:(B.x0+B.x1)/2,y:(B.y0+B.y1)/2,name:TOWN_NAMES[0]});}}
+function ensureTowns(){
+  if(!S.towns)S.towns=[];if(S.towns.length)return;
+  const B=S.B,mx=(B.x0+B.x1)/2,my=(B.y0+B.y1)/2;let best=[mx,my],bs=-1e9;
+  for(let y=B.y0+2;y<B.y1-2;y++)for(let x=B.x0+2;x<B.x1-2;x++){   // the first town goes on the driest ground near the middle
+    let land=0;for(let dy=-3;dy<=3;dy++)for(let dx=-3;dx<=3;dx++){const xx=x+dx,yy=y+dy;if(xx>=0&&yy>=0&&xx<COLS&&yy<ROWS&&!S.water[yy*COLS+xx])land++;}
+    const v=land-.6*Math.hypot(x+.5-mx,y+.5-my);if(v>bs){bs=v;best=[x+.5,y+.5];}
+  }
+  S.towns.push({x:best[0],y:best[1],name:TOWN_NAMES[0]});
+}
 function townOf(i){let b=0,bd=1e9;S.towns.forEach((t,k)=>{const d=Math.hypot(X(i)+.5-t.x,Y(i)+.5-t.y);if(d<bd){bd=d;b=k;}});return b;}
 const townHomes=t=>S.houses.filter(h=>townOf(h.i)===t).length;
 const townCell=t=>clamp(Math.floor(S.towns[t].y),0,ROWS-1)*COLS+clamp(Math.floor(S.towns[t].x),0,COLS-1);
@@ -1081,13 +1092,13 @@ function townHealth(){
   const was=S.ready;
   S.ready=(old.length?linked.length/old.length:1)>=.8&&!lone&&!jam&&!maxed;
   S.why=S.ready?'':miss>0&&(old.length?linked.length/old.length:1)<.8?miss+' home'+(miss===1?'':'s')+' need a road':lone?'a shop isn’t connected':maxed?'a shop is maxed out':'traffic is jammed';
-  if(was!==S.ready&&S.t>3)toast(S.ready?'Your town is growing again':'Growth paused: '+S.why);
+  if(!was&&S.ready&&S.t>3)toast('Your town is growing again');
 }
 function endGame(d){
   S.over=true;S.overD=d;endStroke();camMode='over';sfx.over();
   if(S.score>best){best=S.score;}
   stats.games++;stats.bestWeek=Math.max(stats.bestWeek,S.week);
-  const was=CITIES.filter(cityUnlocked).length;
+  const was=new Set(CITIES.filter(cityUnlocked).map(c=>c.id));
   if(S.daily){
     stats.daily[S.daily]=Math.max(stats.daily[S.daily]||0,S.score);
     if(stats.lastDaily!==S.daily){const y=new Date();y.setDate(y.getDate()-1);const yk=y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0');stats.streak=stats.lastDaily===yk?stats.streak+1:1;stats.lastDaily=S.daily;}
@@ -1096,7 +1107,7 @@ function endGame(d){
     stats.ogBest=Math.max(stats.ogBest|0,S.score);stats.ogWeek=Math.max(stats.ogWeek|0,S.week);
     if(S.daily){stats.ogDaily=stats.ogDaily||{};stats.ogDaily[S.daily]=Math.max(stats.ogDaily[S.daily]||0,S.score);}
   }
-  S.unlocked=CITIES.filter(cityUnlocked).length>was?CITIES.filter(cityUnlocked).pop():null;
+  S.unlocked=CITIES.find(c=>cityUnlocked(c)&&!was.has(c.id))||null;
   saveBest();recordFrame(true);
   clearSave();
   later(showOver,2000);
@@ -1219,6 +1230,9 @@ const UIC=(()=>{const g=d=>'<svg viewBox="0 0 24 24" fill="none" stroke="current
   home:g('<path d="M4 11 12 4l8 7M6.5 9.5V20h11V9.5"/>'),
   cloud:g('<path d="M7 18.5h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9.6 4.5 4.5 0 0 0 7 18.5z"/>'),
   logout:g('<path d="M14 4.5H7a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h7M11 12h9M17 8.5l3.5 3.5-3.5 3.5"/>'),
+  move:g('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
+  zoom:g('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20M8 10.5h5M10.5 8v5"/>'),
+  levels:g('<path d="M5 19V14M10 19V10M15 19V7M20 19V4"/>'),
   flame:g('<path d="M12 21c-3.5 0-6-2.4-6-5.6 0-3.2 2.6-4.6 3.4-8.4 2 1.3 3 3 3 4.6 1-.6 1.6-1.6 1.8-2.8C16.5 10.5 18 12.9 18 15.4 18 18.6 15.5 21 12 21z"/>')};})();
 const ic=(k,cls)=>'<span class="ic'+(cls?' '+cls:'')+'">'+UIC[k]+'</span>';
 
@@ -1555,7 +1569,7 @@ function showStats(){
   const tiles=[[stats.trips,'Trips completed'],[Math.max(best,...Object.values(stats.cityBest).map(Number).filter(Number.isFinite),...Object.values(stats.daily).map(Number).filter(Number.isFinite)),'Best score'],[stats.games,'Games played'],[stats.bestWeek||'–','Furthest week'],[h?h+'h '+m+'m':m+'m','Time played'],[stats.tiles,'Roads built'],[stats.mways,'Motorways built'],[stats.streak||0,'Daily streak']];
   const tk=todayKey();
   openModal('<div class="kicker">Your stats</div><div class="scroll">'+levelHtml(0)+'<div class="stats">'+tiles.map(([v,l])=>'<div class="stat"><b>'+v+'</b><span>'+l+'</span></div>').join('')+'</div>'+
-    '<div class="kicker" style="margin:18px 0 0;text-align:left;padding-left:4px">Best in each city</div><div class="cbs">'+CITIES.map(c=>'<div class="cb"><span>'+c.name+(cityUnlocked(c)?'':ic('lock'))+'</span><span>'+(stats.cityBest[c.id]||0)+'</span></div>').join('')+'</div>'+
+    (stats.ogBest?'<div class="cbs" style="margin-top:10px"><div class="cb"><span>OG mode best'+ic('trophy')+'</span><span>'+stats.ogBest+'</span></div></div>':'')+'<div class="kicker" style="margin:18px 0 0;text-align:left;padding-left:4px">Best in each city</div><div class="cbs">'+CITIES.map(c=>'<div class="cb"><span>'+c.name+(cityUnlocked(c)?'':ic('lock'))+'</span><span>'+(c.endless?'<em style="font-style:normal;color:var(--soft)">endless</em>':(stats.cityBest[c.id]||0))+'</span></div>').join('')+'</div>'+
     '<div class="cb"><span>Today&rsquo;s daily map</span><span>'+(stats.daily[tk]||0)+'</span></div>'+
     '</div><button class="primary" id="back">Done</button>');
   $('back').onclick=()=>showStart();
@@ -1563,11 +1577,14 @@ function showStats(){
 function showHelp(){
   startView='help';
   openModal('<div class="kicker">How to play</div><ul class="tips"><li><i>'+ICON.road+'</i>Drag from a house&rsquo;s driveway to the building of the same colour.</li>'+
-    '<li><i>'+ICON.road+'</i>Tap a house or shop, or drag out of it, to turn its driveway. Houses can even face diagonally.</li>'+
-    '<li><i>'+ICON.road+'</i>Hold a house or building, then drag it somewhere else to move it (not in OG mode).</li>'+
+    '<li><i>'+ic('again','tip')+'</i>Tap a house or shop, or drag out of it, to turn its driveway. Houses can even face diagonally.</li>'+
+    '<li><i>'+ic('move','tip')+'</i>Hold a house or shop until the ring fills, then drag it somewhere new. It hooks onto the nearest road.</li>'+
+    '<li><i>'+ic('zoom','tip')+'</i>Touch the map to zoom in. Pinch to pan and zoom, and tap empty ground to zoom back out.</li>'+
     '<li><i>'+ICON.bridge+'</i>Drag across water to build a bridge.</li>'+
     '<li><i>'+ICON.mway+'</i>Earn motorways, lights and roundabouts weekly, or buy them with road tiles in the shop.</li>'+
-    '<li><i>'+ICON.erase+'</i>Erase roads to get the tiles back, or tap undo.</li></ul><button class="primary" id="back">Got it</button>');
+    '<li><i>'+ICON.erase+'</i>Erase roads to get the tiles back, or tap undo.</li>'+
+    '<li><i>'+ic('levels','tip')+'</i>Busy shops level up and hold more customers. Don&rsquo;t let one overflow.</li>'+
+    '<li><i>'+ic('lock','tip')+'</i>OG mode (in the city picker) locks shops and buildings in place. Only OG games go on the leaderboard.</li></ul><button class="primary" id="back">Got it</button>');
   $('back').onclick=()=>showStart();
 }
 const prevDay=()=>{const y=new Date();y.setDate(y.getDate()-1);return y.getFullYear()+'-'+String(y.getMonth()+1).padStart(2,'0')+'-'+String(y.getDate()).padStart(2,'0');};
@@ -1680,7 +1697,7 @@ function levelHtml(gained){
   return '<div class="lvl"><span class="ring"><svg viewBox="0 0 44 44"><circle class="trk" cx="22" cy="22" r="17"/><circle class="arc" cx="22" cy="22" r="17" stroke-dasharray="'+C.toFixed(2)+'" stroke-dashoffset="'+(C*(1-pct/100)).toFixed(2)+'"/></svg><em>'+lv.L+'</em></span><div><b>Level '+lv.L+(gained?'<span>+'+gained+' XP</span>':'<span>'+lv.into+' / '+lv.need+' XP</span>')+'</b></div></div>';
 }
 function showOver(){
-  const cw=Math.min(220,innerWidth-130),ch=Math.round(cw*ROWS/COLS),maxH=Math.max(160,innerHeight*.34),sc=Math.min(1,maxH/ch),w=Math.round(cw*sc),h=Math.round(ch*sc);
+  const cw=Math.min(190,innerWidth-150),ch=Math.round(cw*ROWS/COLS),maxH=Math.max(120,innerHeight*.22),sc=Math.min(1,maxH/ch),w=Math.round(cw*sc),h=Math.round(ch*sc);
   const where=S.daily?'Daily map · '+prettyDay(S.daily):cityById(S.city).name,cb=S.daily?(stats.daily[S.daily]||0):(stats.cityBest[S.city]||0);
   openModal('<div class="kicker">'+where+'</div><div class="big" style="font-size:64px">'+S.score+'</div><div class="sub" style="margin-top:2px">trips · reached week '+S.week+' · best here '+cb+'</div>'+
     (S.unlocked?'<div class="gift" style="margin-top:12px">'+UIC.unlock+'New city unlocked: '+S.unlocked.name+'</div>':'')+
@@ -2385,6 +2402,7 @@ let hud={};
 function setText(id,v){if(hud[id]===v)return 0;const up=typeof v==='number'&&typeof hud[id]==='number'&&v>hud[id];hud[id]=v;$(id).textContent=v;return up?2:1;}
 function syncHud(force){
   if(force)hud={};
+  {const m=!!(modalOpen&&(onStart||S.over));if(hud.menu!==m&&document.body){hud.menu=m;document.body.classList.toggle('menu',m);}}
   {const on=!!(S.endless&&!S.ready&&!S.paused&&!modalOpen&&!S.over),txt=on?'Growth paused · '+S.why:'';
    if(hud.grow!==txt){hud.grow=txt;const el=$('growTag');if(on)el.textContent=txt;el.classList.toggle('show',on);}}
   {const tg=S.target&&!modalOpen&&!S.over,el=$('targetTag');
