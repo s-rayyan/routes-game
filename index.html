@@ -761,7 +761,7 @@ const mwEndOK=c=>c>=0&&inB(c)&&!S.water[c]&&!S.bld[c];
 function mwCheck(a,b){
   if(!mwEndOK(a)||!mwEndOK(b)||a===b)return false;
   const d=Math.hypot(X(a)-X(b),Y(a)-Y(b));
-  if(d<MWMIN||d>MWMAX)return false;
+  if(d<MWMIN)return false;   // no maximum length
   return !S.mwAdj[a].has(b);
 }
 function placeMw(a,b){
@@ -1949,32 +1949,42 @@ function drawRoads(){
   }
 }
 function mwProfile(t){return Math.min(1,t*4,(1-t)*4);}   // 0 at the ramps, 1 up on the deck
+// Motorways are drawn on their own layer, then laid over the map semi-transparent.
+let mwCv=null,mwG=null;try{mwCv=document.createElement('canvas');mwG=mwCv.getContext('2d');}catch(e){}
+const MW_ALPHA=.6;
 function drawMotorways(){
   const all=[...S.mw.map(m=>({m,k:easeOut((RT-m.born)/.5),a:1})),...S.ghosts.filter(g=>g.mw).map(g=>({m:g.mw,k:1,a:1-(RT-g.t)/.28}))];
+  const layer=!!(mwG&&all.length&&mwCv.getContext);
+  const g=layer?mwG:ctx;
+  if(layer){
+    if(mwCv.width!==cv.width||mwCv.height!==cv.height){mwCv.width=cv.width;mwCv.height=cv.height;}
+    g.setTransform(1,0,0,1,0,0);g.clearRect(0,0,mwCv.width,mwCv.height);g.setTransform(ctx.getTransform());
+  }
   for(const {m,k,a} of all){
     if(a<=0)continue;
     const ax=X(m.a)+.5,ay=Y(m.a)+.5,bx=ax+(X(m.b)+.5-ax)*k,by=ay+(Y(m.b)+.5-ay)*k,len=Math.hypot(bx-ax,by-ay);
     if(len<.01)continue;
     const ux=(bx-ax)/len,uy=(by-ay)/len,r0=Math.min(.6,len*.25);
-    ctx.globalAlpha=a;ctx.lineCap='round';
+    g.globalAlpha=a;g.lineCap='round';
     // shadow, offset most where the deck is highest
-    ctx.strokeStyle='rgba(70,55,30,.2)';ctx.lineWidth=.5;
-    ctx.beginPath();ctx.moveTo(ax+ux*r0+.16,ay+uy*r0+.3);ctx.lineTo(bx-ux*r0+.16,by-uy*r0+.3);ctx.stroke();
+    g.strokeStyle='rgba(70,55,30,.2)';g.lineWidth=.5;
+    g.beginPath();g.moveTo(ax+ux*r0+.16,ay+uy*r0+.3);g.lineTo(bx-ux*r0+.16,by-uy*r0+.3);g.stroke();
     // pillars
-    ctx.strokeStyle='rgba(85,80,72,.6)';ctx.lineWidth=.09;ctx.lineCap='butt';
-    for(let t=.3;t<.8;t+=.4){const px=ax+(bx-ax)*t,py=ay+(by-ay)*t;ctx.beginPath();ctx.moveTo(px+.04,py+.12);ctx.lineTo(px+.12,py+.3);ctx.stroke();}
-    ctx.lineCap='round';
+    g.strokeStyle='rgba(85,80,72,.6)';g.lineWidth=.09;g.lineCap='butt';
+    for(let t=.3;t<.8;t+=.4){const px=ax+(bx-ax)*t,py=ay+(by-ay)*t;g.beginPath();g.moveTo(px+.04,py+.12);g.lineTo(px+.12,py+.3);g.stroke();}
+    g.lineCap='round';
     // the deck's side, so it reads as raised
-    ctx.strokeStyle='#353b42';ctx.lineWidth=.5;ctx.beginPath();ctx.moveTo(ax+ux*r0*.5,ay+uy*r0*.5+.07);ctx.lineTo(bx-ux*r0*.5,by-uy*r0*.5+.07);ctx.stroke();
+    g.strokeStyle='#353b42';g.lineWidth=.5;g.beginPath();g.moveTo(ax+ux*r0*.5,ay+uy*r0*.5+.07);g.lineTo(bx-ux*r0*.5,by-uy*r0*.5+.07);g.stroke();
     // deck: pale edges, dark surface, dashed centre line
-    ctx.strokeStyle='#f6f3ec';ctx.lineWidth=.54;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
-    ctx.strokeStyle='#4c535c';ctx.lineWidth=.42;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(bx,by);ctx.stroke();
-    ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=.025;ctx.lineCap='butt';ctx.setLineDash([.13,.13]);
-    ctx.beginPath();ctx.moveTo(ax+ux*.25,ay+uy*.25);ctx.lineTo(bx-ux*.25,by-uy*.25);ctx.stroke();ctx.setLineDash([]);
+    g.strokeStyle='#f6f3ec';g.lineWidth=.54;g.beginPath();g.moveTo(ax,ay);g.lineTo(bx,by);g.stroke();
+    g.strokeStyle='#4c535c';g.lineWidth=.42;g.beginPath();g.moveTo(ax,ay);g.lineTo(bx,by);g.stroke();
+    g.strokeStyle='rgba(255,255,255,.55)';g.lineWidth=.025;g.lineCap='butt';g.setLineDash([.13,.13]);
+    g.beginPath();g.moveTo(ax+ux*.25,ay+uy*.25);g.lineTo(bx-ux*.25,by-uy*.25);g.stroke();g.setLineDash([]);
     // ramps
-    ctx.fillStyle='#4c535c';circ(ax,ay,.21);ctx.fill();if(k>.98){circ(bx,by,.21);ctx.fill();}
-    ctx.globalAlpha=1;
+    g.fillStyle='#4c535c';g.beginPath();g.arc(ax,ay,.21,0,7);g.fill();if(k>.98){g.beginPath();g.arc(bx,by,.21,0,7);g.fill();}
+    g.globalAlpha=1;
   }
+  if(layer){ctx.save();ctx.setTransform(1,0,0,1,0,0);ctx.globalAlpha=MW_ALPHA;ctx.drawImage(mwCv,0,0);ctx.restore();}
   S.ghosts=S.ghosts.filter(g=>!g.mw||RT-g.t<.28);
   if(mwDrag&&mwDrag.a>=0){
     const ok=mwDrag.ok,ax=X(mwDrag.a)+.5,ay=Y(mwDrag.a)+.5;
@@ -2316,7 +2326,7 @@ function loop(now){
 }
 resize();newGame(false);pendingSave=readLocal();showStart();requestAnimationFrame(loop);
 if(acct&&lbOn())acctPull().then(ok=>{if(ok&&onStart&&startView==='home')showStart();});
-window.__routes={shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
+window.__routes={mwCheck:(a,b)=>mwCheck(a,b),shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
 })();
 </script>
 </body>
