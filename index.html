@@ -852,7 +852,9 @@ function endEdit(){if(preSnap&&edits!==preEdits){undoStack.push(preSnap);if(undo
 function syncUndo(){const b=$('bUndo');if(b)b.classList.toggle('dim',!undoStack.length);}
 function undo(){
   if(!S||S.over||S.reward||!undoStack.length){anim('bUndo','shake');return;}
-  const sn=undoStack.pop();
+  revertTo(undoStack.pop());syncUndo();tone(LOWP[3],.25,.03,0,'triangle');anim('bUndo','bump');
+}
+function revertTo(sn){
   for(let i=0;i<N;i++){
     if(sn.road[i]&&S.bld[i]){sn.road[i]=0;if(!S.water[i])sn.pieces++;}   // a building appeared there since: give the tile back
     if(S.road[i]&&!sn.road[i])S.ghosts.push({i,n:cconns(i),t:RT});
@@ -865,7 +867,7 @@ function undo(){
   for(const [a,b] of sn.mw)if(S.road[a]&&S.road[b]){S.mw.push({a,b,born:-99});S.mwAdj[a].add(b);S.mwAdj[b].add(a);}
   for(const h of [...S.houses,...S.dests])if(sn.doors.has(h)){const d=sn.doors.get(h);if(d!==h.door&&!turnBlock(h,d)){S.dwGhost.push({i:h.i,door:h.door,t:RT});h.door=d;h.doorBorn=RT;}}
   S.pieces=sn.pieces;S.bridges=sn.bridges;S.rounds=sn.rounds;S.mways=sn.mways;S.lights=sn.lights;
-  changed=true;after();syncUndo();tone(LOWP[3],.25,.03,0,'triangle');anim('bUndo','bump');
+  changed=true;after();
 }
 
 /* ---------- simulation ---------- */
@@ -1703,9 +1705,9 @@ function updateCam(dt){
   for(const k of ['x0','y0','x1','y1'])S.DB[k]=damp(S.DB[k],S.B[k],2.4,dt);
   const [bz,bx,by]=baseView();
   if(camMode==='draw'){
-    Z=damp(Z,anc.z,7,dt);
-    if(armed&&RT-anc.t>.3){
-      const m=60,sp=6*dt;let px=0,py=0;
+    if(!armed)Z=damp(Z,anc.z,14,dt);   // zoom in while the finger rests; freeze once a stroke starts
+    if(armed&&RT-anc.t>.45){
+      const m=34,sp=5*dt;let px=0,py=0;   // slide the map only when the finger is right at the edge
       if(fing.x<m)px=-(1-fing.x/m);else if(fing.x>W-m)px=1-(W-fing.x)/m;
       if(fing.y<topH+m)py=-clamp((topH+m-fing.y)/m,0,1);else if(fing.y>H-botH-m)py=clamp((fing.y-(H-botH-m))/m,0,1);
       anc.wx+=px*sp;anc.wy+=py*sp;
@@ -1720,11 +1722,11 @@ function updateCam(dt){
 }
 
 /* ---------- input ---------- */
-const ptrs=new Map();let mwDrag=null,pinch=null,drawing=false,armed=false,pend=null,lastCur=-1,prevCur=-1,skipB=-1;
+const ptrs=new Map();let tapZoom=false,mwDrag=null,pinch=null,drawing=false,armed=false,pend=null,lastCur=-1,prevCur=-1,skipB=-1;
 const toWorld=(sx,sy)=>[camX+(sx-VCX)/Z,camY+(sy-VCY)/Z];
 const cellAtW=(wx,wy)=>{const x=Math.floor(wx),y=Math.floor(wy);return x<0||y<0||x>=COLS||y>=ROWS?-1:y*COLS+x;};
 const blocked=()=>!S||S.reward||S.over||modalOpen;
-const HOLD=2.2;
+const HOLD=2.2,HOLD_MS=560,TAP_MS=.3,DRAG_PX=10;
 function zoomOut(){if(camMode==='hold'||camMode==='draw'){camMode='idle';tone(LOWP[1]*2,.18,.02,0,'triangle');}}
 function endStroke(){
   if(drawing){drawing=false;if(camMode==='draw'){camMode='hold';holdT=HOLD;}}
@@ -1744,7 +1746,7 @@ function stroke(){
     const dx=wx-(X(lastCur)+.5),dy=wy-(Y(lastCur)+.5),ax=Math.abs(dx),ay=Math.abs(dy);
     if(Math.max(ax,ay)<.62)break;
     let sx=0,sy=0;
-    if(Math.min(ax,ay)/Math.max(ax,ay)>.55){sx=Math.sign(dx);sy=Math.sign(dy);}
+    if(Math.min(ax,ay)/Math.max(ax,ay)>.72){sx=Math.sign(dx);sy=Math.sign(dy);}   // only a clearly diagonal drag makes a diagonal road
     else if(ax>ay)sx=Math.sign(dx);else sy=Math.sign(dy);
     const nx=X(lastCur)+sx,ny=Y(lastCur)+sy;
     if(nx<0||ny<0||nx>=COLS||ny>=ROWS)break;
@@ -1785,6 +1787,7 @@ cv.addEventListener('pointerdown',e=>{
   try{cv.setPointerCapture(e.pointerId);}catch(_){}
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
   if(ptrs.size===2){
+    if(drawing&&preSnap&&edits!==preEdits&&RT-(pend?pend.t0:anc.t)<.45){revertTo(preSnap);edits=preEdits;}
     endStroke();camMode='pinch';
     const [a,b]=[...ptrs.values()],[wx,wy]=toWorld((a.x+b.x)/2,(a.y+b.y)/2);
     pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,z0:Z,wx,wy};return;
@@ -1797,8 +1800,8 @@ cv.addEventListener('pointerdown',e=>{
   const bz=baseView()[0];
   const zoomed=camMode==='hold'||camMode==='draw'||Z>bz*1.05;
   drawing=true;armed=false;strokeN=0;lastCell=-1;lastCur=-1;prevCur=-1;skipB=-1;
-  pend={c,sx:e.clientX,sy:e.clientY,zoomed};
-  if(c>=0&&S.bld[c]&&!S.over){const p=pend,b=S.bld[c];later(()=>{if(pend===p&&drawing&&!armed&&ptrs.size===1&&S.bld[b.i]===b){const [mx,my]=toWorld(fing.x,fing.y);startMove(b,mx,my);}},420);}
+  pend={c,sx:e.clientX,sy:e.clientY,zoomed,t0:RT};
+  if(c>=0&&S.bld[c]&&!S.over){const p=pend,b=S.bld[c];p.holdB=b;p.t0=RT;later(()=>{if(pend===p&&drawing&&!armed&&ptrs.size===1&&S.bld[b.i]===b){const [mx,my]=toWorld(fing.x,fing.y);startMove(b,mx,my);}},HOLD_MS);}
   anc={wx,wy,sx:e.clientX,sy:e.clientY,z:zoomed?Math.max(Z,bz*1.2):Math.max(bz*1.2,Math.min(bz*1.6,84)),t:RT};
   fing.x=e.clientX;fing.y=e.clientY;camMode='draw';
 });
@@ -1814,8 +1817,8 @@ cv.addEventListener('pointermove',e=>{
   if(drawing){
     fing.x=e.clientX;fing.y=e.clientY;
     if(!armed){
-      if(Math.hypot(e.clientX-pend.sx,e.clientY-pend.sy)<9)return;
-      armed=true;anc.t=RT;const c=pend.c;
+      if(Math.hypot(e.clientX-pend.sx,e.clientY-pend.sy)<DRAG_PX)return;
+      armed=true;anc.t=RT;anc.z=Z;const c=cellAtW(...toWorld(pend.sx,pend.sy));
       if(c>=0&&inB(c)){lastCur=c;apply(c);after();}
     }
     stroke();
@@ -1831,13 +1834,14 @@ function up(e){
   if(ptrs.size===0&&drawing&&!armed&&pend){
     // a tap (no drag)
     const c=pend.c;
-    if(tool==='road'&&c>=0&&S.bld[c]){tapTurn(S.bld[c]);after();}
+    const quick=RT-pend.t0<TAP_MS;
+    if(tool==='road'&&c>=0&&S.bld[c]){if(quick){tapTurn(S.bld[c]);after();}}   // a slow press does nothing (holding longer picks it up)
     else if(tool==='erase'&&c>=0&&S.road[c]){apply(c);after();}
     else if(tool==='erase'){fing.x=pend.sx;fing.y=pend.sy;armed=true;stroke();}
     else if(pend.zoomed&&(c<0||!inB(c)||(!S.road[c]&&!S.bld[c])))zoomOut();
-    else if(!pend.zoomed&&c>=0&&inB(c)){lastCur=c;apply(c);after();}
+    else if(!pend.zoomed)tapZoom=true;   // tap while zoomed out: finish zooming in there
   }
-  if(ptrs.size===0){endStroke();endEdit();}
+  if(ptrs.size===0){endStroke();endEdit();if(tapZoom){tapZoom=false;camMode='draw';}}
 }
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
@@ -2192,6 +2196,11 @@ function render(dt){
   for(const f of S.fades)drawCar(f.c,dt,1-(RT-f.t)/.35);
   for(const h of S.houses)if(!moving||moving.b!==h)drawHouse(h,dt);
   for(const d of S.dests)if(!moving||moving.b!==d)drawDest(d);
+  if(!moving&&pend&&pend.holdB&&drawing&&!armed&&ptrs.size===1){   // hold-to-move: a ring fills around the building
+    const k=clamp((RT-pend.t0-.15)/(HOLD_MS/1000-.15),0,1),b=pend.holdB;
+    if(k>0){ctx.save();ctx.lineCap='round';ctx.lineWidth=.07;ctx.strokeStyle='rgba(60,66,74,.15)';circ(X(b.i)+.5,Y(b.i)+.5,.64);ctx.stroke();
+      ctx.strokeStyle='rgba(60,66,74,.75)';ctx.beginPath();ctx.arc(X(b.i)+.5,Y(b.i)+.5,.64,-Math.PI/2,-Math.PI/2+k*Math.PI*2);ctx.stroke();ctx.restore();}
+  }
   if(moving){
     const b=moving.b,t=moving.to,bx=X(b.i)+.5,by=Y(b.i)+.5,k=easeOut(Math.min(1,(RT-moving.t)/.18));
     if(t>=0&&t!==b.i){ctx.strokeStyle=moving.ok?'rgba(88,167,108,.95)':'rgba(216,87,74,.95)';ctx.lineWidth=.06;ctx.setLineDash([.13,.09]);rr(X(t)+.07,Y(t)+.07,.86,.86,.2);ctx.stroke();ctx.setLineDash([]);}
