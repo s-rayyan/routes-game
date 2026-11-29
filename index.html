@@ -35,7 +35,7 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #clock .trk{stroke:#eee9df}
 #arc{stroke:var(--ink);stroke-linecap:round;stroke-dasharray:94.25;stroke-dashoffset:94.25}
 #day{font-weight:900;font-size:15px;letter-spacing:1.2px;line-height:1}
-#wk{font-size:11px;font-weight:700;color:var(--soft);line-height:1;margin-top:3px}
+#wk{white-space:nowrap;font-size:11px;font-weight:700;color:var(--soft);line-height:1;margin-top:3px}
 #scoreP{padding:0 16px 0 12px;gap:7px;font-weight:900;font-size:20px;font-variant-numeric:tabular-nums}
 #scoreP svg{width:22px;height:22px;color:var(--ink)}
 .sp{flex:1}
@@ -507,6 +507,10 @@ function pickRelaxed(preds){for(let lv=0;lv<(S&&mapFull()?4:3);lv++)for(const p 
 /* ---------- neighborhood: one downtown of shops, mixed homes around it ---------- */
 /* ---------- Builder mode towns: separate little cities with open country between them ---------- */
 const TOWN_R=7.5,TOWN_SEP=15,TOWN_GAP=6,TOWN_HOMES=14;
+// Large neighbourhoods: about one per town, up to 12 homes, with extra open ground around them.
+const BIG_MAX=12,BIG_GAP=2,BIG_ROOM=6;
+const townBig=t=>S.houses.some(h=>h.big&&townOf(h.i)===t);
+const townCap=t=>TOWN_HOMES+(townBig(t)?BIG_ROOM:0);   // a town with a large neighbourhood holds a few more homes
 const TOWN_NAMES=['Ashford','Brookvale','Clifton','Dunmore','Elmstead','Fairhaven','Glenwood','Harrowgate','Ivybridge','Kingsley','Larkfield','Millbrook'];
 let TT=-1,TTother=[];   // the town a building is being placed in, and other towns' buildings
 function ensureTowns(){
@@ -518,12 +522,14 @@ function ensureTowns(){
   }
   S.towns.push({x:best[0],y:best[1],name:TOWN_NAMES[0]});
 }
-function townOf(i){let b=0,bd=1e9;S.towns.forEach((t,k)=>{const d=Math.hypot(X(i)+.5-t.x,Y(i)+.5-t.y);if(d<bd){bd=d;b=k;}});return b;}
+function townOf(i){   // the town a building was built in; for empty ground, the nearest town
+  {const q=S.bld&&S.bld[i];if(q&&Number.isInteger(q.town)&&q.town>=0&&q.town<S.towns.length)return q.town;}
+  let b=0,bd=1e9;S.towns.forEach((t,k)=>{const d=Math.hypot(X(i)+.5-t.x,Y(i)+.5-t.y);if(d<bd){bd=d;b=k;}});return b;}
 const townHomes=t=>S.houses.filter(h=>townOf(h.i)===t).length;
 const townCell=t=>clamp(Math.floor(S.towns[t].y),0,ROWS-1)*COLS+clamp(Math.floor(S.towns[t].x),0,COLS-1);
 function withTown(t,fn){const p=TT,po=TTother;TT=t;TTother=allB().filter(b=>townOf(b.i)!==t).map(b=>b.i);try{return fn();}finally{TT=p;TTother=po;}}
 function fitsTown(i){
-  const T=S.towns[TT];if(Math.hypot(X(i)+.5-T.x,Y(i)+.5-T.y)>TOWN_R)return false;
+  const T=S.towns[TT];if(Math.hypot(X(i)+.5-T.x,Y(i)+.5-T.y)>TOWN_R+(townBig(TT)||NEWBIG?1.5:0))return false;
   if(townOf(i)!==TT)return false;
   for(const j of TTother)if(md(i,j)<TOWN_GAP)return false;   // open country between towns
   return true;
@@ -647,9 +653,9 @@ function shopGroups(){
   return g;
 }
 function townDest(){
-  ensureTowns();let t=S.towns.length-1;
-  if(S.dests.length&&(townHomes(t)>=TOWN_HOMES||S.townFull)){const nt=foundTown();if(nt>=0){t=nt;S.townFull=false;}}
-  return withTown(t,()=>townDestIn(t));
+  ensureTowns();NEWBIG=false;let t=S.towns.length-1;
+  if(S.dests.length&&(townHomes(t)>=townCap(t)||S.townFull)){const nt=foundTown();if(nt>=0){t=nt;S.townFull=false;}}
+  LASTTOWN=t;return withTown(t,()=>townDestIn(t));
 }
 function townDestIn(t){
   const mid=townCell(t),here=S.dests.filter(d=>townOf(d.i)===t);
@@ -677,10 +683,11 @@ function homeGroups(){   // homes within 2 tiles of each other are one group
     while(q.length){const u=q.pop();for(const v of S.houses)if(!g.has(v)&&md(u.i,v.i)<=GROUP_LINK){g.set(v,n);q.push(v);}}n++;}
   return g;
 }
+let NEWBIG=false,LASTTOWN=-1;
 function townHouse(color){
   ensureTowns();
-  const ts=[...new Set(S.dests.filter(d=>d.color===color).map(d=>townOf(d.i)))].filter(t=>townHomes(t)<TOWN_HOMES+6).sort((a,b)=>b-a);   // a town stops taking homes at 20
-  for(const t of ts){const i=withTown(t,()=>townHouseIn(color,t));if(i>=0)return i;}
+  const ts=[...new Set(S.dests.filter(d=>d.color===color).map(d=>townOf(d.i)))].filter(t=>townHomes(t)<townCap(t)+6).sort((a,b)=>b-a);   // a town stops taking homes at 20 (26 with a large neighbourhood)
+  for(const t of ts){const i=withTown(t,()=>townHouseIn(color,t));if(i>=0){LASTTOWN=t;return i;}}
   S.townFull=true;   // no room left: the next shop starts a new town
   return -1;
 }
@@ -688,9 +695,11 @@ function townHouseIn(color,t){
   const own=S.dests.filter(d=>d.color===color&&townOf(d.i)===t);if(!own.length)return -1;
   const dd=c=>Math.min(...own.map(d=>md(c,d.i)));
   const twin=c=>S.houses.some(h=>h.color===color&&md(h.i,c)<=2)?1.3:0;   // mix it up: avoid matching neighbours
-  const grp=homeGroups(),size=new Map();
-  for(const v of grp.values())size.set(v,(size.get(v)||0)+1);
-  // gap: empty tiles kept between groups (and between homes and downtown)
+  const grp=homeGroups(),size=new Map(),bigG=new Set();
+  for(const [h,v] of grp){size.set(v,(size.get(v)||0)+1);if(h.big)bigG.add(v);}
+  const groupsHere=new Set([...grp].filter(([h])=>townOf(h.i)===t).map(([,v])=>v));
+  NEWBIG=groupsHere.size>=1&&(![...groupsHere].some(g=>bigG.has(g))||(groupsHere.size>=3&&rnd()<.15));   // a town's first group is normal; the next one is large, and now and then another
+  // gap: empty tiles kept between groups (and between homes and downtown); large neighbourhoods keep a wider gap
   const score=gap=>c=>{
     if(toShops(c)<Math.min(gap,4))return null;   // stores keep some open ground around them
     let join=-1,joinN=0,nearOther=99,nearAny=99;
@@ -698,9 +707,10 @@ function townHouseIn(color,t){
     for(const h of S.houses){const d=md(c,h.i),g=grp.get(h);nearAny=Math.min(nearAny,d);
       if(d<=GROUP_LINK){if(!seen.has(g)){seen.add(g);joinN++;join=g;}}}
     if(joinN>1)return null;                                // would glue two groups together
-    for(const h of S.houses){const g=grp.get(h);if(g!==join)nearOther=Math.min(nearOther,md(c,h.i));}
-    if(nearOther<gap+1)return null;                        // too close to another group
-    if(joinN===1){if(size.get(join)>=GROUP_MAX)return null;return nearAny*.6+dd(c)*.1+twin(c)*.6+rnd()*.8;}   // grow a group, snugly
+    const meBig=joinN===1?bigG.has(join):NEWBIG;
+    for(const h of S.houses){const g=grp.get(h);if(g===join)continue;const d=md(c,h.i);nearOther=Math.min(nearOther,d);
+      if(d<(meBig||bigG.has(g)?Math.max(gap+1+BIG_GAP,7):gap+1))return null;}   // too close to another group (a large one always keeps 6+ open tiles)
+    if(joinN===1){if(size.get(join)>=(bigG.has(join)?BIG_MAX:GROUP_MAX))return null;return nearAny*.6+dd(c)*.1+twin(c)*.6+rnd()*.8;}   // grow a group, snugly
     return 4+.4*Math.max(0,nearAny-(gap+1))+.12*dd(c)+rnd()*1.2;   // start a new group, not too far out
   };
   // homes in a group may sit right beside each other (levels 1 and 3); a new group starts with the usual spacing
@@ -715,7 +725,7 @@ function spawnDest(color){
     let i=townDest();
     if(i<0&&expand())i=townDest();
     if(i>=0){
-      const d={kind:'d',i,door:chooseDoor(i,mapMid()),color,busy:0,born:RT,bornT:S.t,pending:0,inbound:0,stress:0,pinN:0,pinA:new Float32Array(8),rip:[]};
+      const d={kind:'d',i,door:chooseDoor(i,mapMid()),color,town:LASTTOWN,busy:0,born:RT,bornT:S.t,pending:0,inbound:0,stress:0,pinN:0,pinA:new Float32Array(8),rip:[]};
       S.bld[i]=d;S.dests.push(d);d.rip.push(RT+.4);sfx.pop();return d;
     }
   }
@@ -730,7 +740,9 @@ function spawnDest(color){
 function spawnHouse(color,urgent){
   if(S.town){
     const i=townHouse(color);
-    if(i>=0){const h={kind:'h',i,door:chooseDoor(i,nearShop(i,color)),color,timer:3+rnd()*5,home:true,retry:0,born:RT,bornT:S.t};S.bld[i]=h;S.houses.push(h);return h;}
+    if(i>=0){const h={kind:'h',i,door:chooseDoor(i,nearShop(i,color)),color,timer:3+rnd()*5,home:true,retry:0,born:RT,bornT:S.t};
+      const nb=S.houses.filter(o=>md(o.i,i)<=GROUP_LINK);h.big=nb.length?nb.some(o=>o.big):NEWBIG;h.town=LASTTOWN;   // joins its group's size, or starts a new one
+      S.bld[i]=h;S.houses.push(h);return h;}
     return null;
   }
   const ds=S.dests.filter(d=>d.color===color),hs=S.houses.filter(h=>h.color===color);
@@ -885,7 +897,9 @@ function buildPath(p){   // lays road along p like a drawn stroke
 function doMove(b,to){
   const old=b.i,door=moveDoorFor(b,to);if(door<0)return false;
   if(b.door>=0)S.dwGhost.push({i:old,door:b.door,t:RT});
-  S.bld[old]=null;b.i=to;b.door=door;b.doorBorn=RT;b.turnT=RT;S.bld[to]=b;
+  S.bld[old]=null;b.i=to;b.door=door;b.doorBorn=RT;b.turnT=RT;
+  if(b.kind!=='v'&&b.town!==undefined){delete b.town;if(S.towns&&S.towns.length)b.town=townOf(to);}   // belongs to the town it was moved into
+  S.bld[to]=b;
   const plan=roadPlan(b);
   if(plan){
     const need=plan.filter(c=>!S.road[c]).length;
@@ -1098,21 +1112,21 @@ function step(dt){
     }
     if(!h.home)continue;
     h.retry-=dt;if(h.retry>0)continue;
-    if(!S.dests.some(d=>d.color===h.color&&d.pending>d.inbound)){
-      h.retry=.3;
+    const own=S.dests.some(d=>d.color===h.color&&d.pending>d.inbound);
+    const p=own?route(h.i,b=>b.kind==='d'&&b.color===h.color&&b.pending>b.inbound):null;
+    if(!p){   // nothing to do for its own colour right now: maybe go visiting another town
+      h.retry=own?.8:.3;
       if(S.hubs&&S.hubs.length){const ht=townOf(h.i);
         if(S.hubs.some(v=>v.town!==ht&&v.linked&&v.pending>v.inbound)){
-          const p=route(h.i,b=>b.kind==='v'&&b.town!==ht&&b.pending>b.inbound);
-          if(p){const L=edgeCars.get(K(p[0],p[1]));
-            if(!(L&&L.some(o=>o.p<GAP+.05))){const v=S.bld[p[p.length-1]];v.inbound++;h.home=false;h.retry=.4;
-              S.cars.push({path:p,i:0,p:0,v:0,color:h.color,house:h,dest:v,ret:false,wait:0,ang:null,born:RT,dead:false,k:K(p[0],p[1]),len:elen(p[0],p[1])});}}
-          else h.retry=1.2;
+          const q=route(h.i,b=>b.kind==='v'&&b.town!==ht&&b.pending>b.inbound);
+          if(q){const L=edgeCars.get(K(q[0],q[1]));
+            if(!(L&&L.some(o=>o.p<GAP+.05))){const v=S.bld[q[q.length-1]];v.inbound++;h.home=false;h.retry=.4;
+              S.cars.push({path:q,i:0,p:0,v:0,color:h.color,house:h,dest:v,ret:false,wait:0,ang:null,born:RT,dead:false,k:K(q[0],q[1]),len:elen(q[0],q[1])});}}
+          else h.retry=Math.max(h.retry,1.2);
         }
       }
       continue;
     }
-    const p=route(h.i,b=>b.kind==='d'&&b.color===h.color&&b.pending>b.inbound);
-    if(!p){h.retry=.8;continue;}
     const L=edgeCars.get(K(p[0],p[1]));
     if(L&&L.some(o=>o.p<GAP+.05)){h.retry=.2;continue;}
     const d=S.bld[p[p.length-1]];d.inbound++;h.home=false;h.retry=.4;
@@ -1210,8 +1224,8 @@ function serialize(){
     mw:S.mw.map(m=>[m.a,m.b]),ramp:Array.from(S.ramp).join(''),tl:Array.from(S.tl).join(''),
     water:Array.from(S.water).join(''),road:Array.from(S.road).join(''),rb:Array.from(S.rb).join(''),
     span:Array.from(S.span),spans:S.spans.map(p=>[p.n,p.dir]),adj,
-    houses:S.houses.map(h=>[h.i,h.door,h.color,f(h.timer,2)]),
-    dests:S.dests.map(d=>[d.i,d.door,d.color,d.pending,f(d.stress,3),d.served|0]),
+    houses:S.houses.map(h=>Number.isInteger(h.town)||h.big?[h.i,h.door,h.color,f(h.timer,2),h.big?1:0,Number.isInteger(h.town)?h.town:-1]:[h.i,h.door,h.color,f(h.timer,2)]),
+    dests:S.dests.map(d=>[d.i,d.door,d.color,d.pending,f(d.stress,3),d.served|0,Number.isInteger(d.town)?d.town:-1]),
     trees:S.trees.map(t=>[t.i,f(t.dx,2),f(t.dy,2),f(t.r,3)]),
     houseT:f(S.houseT,2),destT:f(S.destT,2),B:{...S.B},og:S.og?1:0,towns:(S.towns||[]).map(t=>[f(t.x,2),f(t.y,2),String(t.name).slice(0,24)]),hubs:(S.hubs||[]).map(v=>[v.i,v.door,v.town,v.pending,v.served|0]),visitors:S.visitors|0,speed:S.speed,wantColor:!!S.wantColor,target:S.target||0,prevBest:S.prevBest||0,bestShown:!!S.bestShown,beaten:!!S.beaten};
 }
@@ -1246,13 +1260,14 @@ function loadGame(o){
   let k=0;
   for(const d of o.dests){const i=cell(d[0]);if(i<0||S.bld[i])continue;
     const b={kind:'d',i,door:cell(d[1]),color:clamp(int(d[2]),0,PAL.length-1),busy:0,born:RT+.15+k++*.05,pending:Math.max(0,int(d[3])),inbound:0,stress:clamp(num(d[4]),0,.99),served:Math.max(0,int(d[5])),pinN:0,pinA:new Float32Array(8),rip:[]};
+    if(d[6]!==undefined&&int(d[6])>=0&&int(d[6])<S.towns.length)b.town=int(d[6]);
     S.bld[i]=b;S.dests.push(b);}
   S.hubs=[];S.visitors=Math.max(0,int(o.visitors));
   for(const v of (Array.isArray(o.hubs)?o.hubs:[])){const i=cell(v[0]),t=int(v[2]);if(i<0||S.bld[i]||!(t>=0&&t<S.towns.length)||S.hubs.some(q=>q.town===t))continue;
     const b={kind:'v',i,door:cell(v[1]),town:t,busy:0,born:RT+.15+k++*.05,pending:clamp(int(v[3]),0,HUB_CAP),inbound:0,served:Math.max(0,int(v[4])),timer:4,linked:false,pinN:0,pinA:new Float32Array(8),rip:[]};
     S.bld[i]=b;S.hubs.push(b);}
   for(const h of o.houses){const i=cell(h[0]);if(i<0||S.bld[i])continue;
-    const b={kind:'h',i,door:cell(h[1]),color:clamp(int(h[2]),0,PAL.length-1),timer:num(h[3])||3,home:true,retry:0,born:RT+.15+k++*.03};
+    const b={kind:'h',i,door:cell(h[1]),color:clamp(int(h[2]),0,PAL.length-1),timer:num(h[3])||3,home:true,retry:0,born:RT+.15+k++*.03,big:h[4]===1};if(int(h[5])>=0&&int(h[5])<S.towns.length&&h[5]!==undefined)b.town=int(h[5]);
     S.bld[i]=b;S.houses.push(b);}
   for(const t of (Array.isArray(o.trees)?o.trees:[])){const i=cell(t[0]);if(i>=0)S.trees.push({i,dx:num(t[1]),dy:num(t[2]),r:num(t[3])||.1,a:1});}
   edgeCars=new Map();occ=new Int16Array(n);ts=1;lastSaveT=S.t;undoStack=[];syncUndo();recordFrame(true);
@@ -1619,7 +1634,7 @@ function showReward(){
     if(o.k==='road')S.pieces+=o.n;else if(o.k==='bridge')S.bridges+=o.n;else if(o.k==='mway')S.mways+=o.n;else if(o.k==='light')S.lights+=o.n;else S.rounds+=o.n;
     S.pieces+=10;S.week++;S.weekT=0;
     let grew=expand();
-    if(S.town){ensureTowns();if((S.townFull||townHomes(S.towns.length-1)>=TOWN_HOMES-4)&&!townSite()&&growWorld())grew=true;}
+    if(S.town){ensureTowns();if((S.townFull||townHomes(S.towns.length-1)>=townCap(S.towns.length-1)-4)&&!townSite()&&growWorld())grew=true;}
     if(!grew&&(S.week%2===0||S.town)&&growWorld())grew=expand();
     let msg=grew?'The map is expanding':'';
     if(S.colors<PAL.length&&(S.colors<5||S.week%2===0)){
@@ -2295,13 +2310,17 @@ function nightAmt(){if(!S||onStart)return 0;const ph=(S.weekT%DAY)/DAY;return ph
 let nightNow=0;
 /* ---------- helpers that make the board easier to read ---------- */
 let linkT=0,hoodCache={t:-1,list:[]};
+const BIG_NAMES=['Greenfield Estate','Hillcrest','Northgate','Westbrook Park','Meadow Vale','Kingsmead','Fernhill','Oakwood Estate'];
 const HOOD_NAMES=['Maple Row','Elm Park','Willow Bend','Oak Hill','Cedar Court','Birch Lane','Aspen Green','Hazel End','Rose Gardens','Juniper Way','Linden Close','Poplar Rise','Holly Square','Ivy Corner','Laurel Heights','Sycamore Fields'];
 function hoods(){   // Builder mode neighbourhoods: groups of homes, in the order they were founded
   if(RT-hoodCache.t<.4)return hoodCache.list;hoodCache.t=RT;
   const g=homeGroups(),by=new Map();
   for(const h of S.houses){const k=g.get(h);if(!by.has(k))by.set(k,[]);by.get(k).push(h);}
   const list=[...by.values()].map(hs=>({hs,first:Math.min(...hs.map(h=>S.houses.indexOf(h)))})).sort((a,b)=>a.first-b.first);
-  list.forEach((o,n)=>o.name=HOOD_NAMES[n%HOOD_NAMES.length]+(n>=HOOD_NAMES.length?' '+(1+Math.floor(n/HOOD_NAMES.length)):''));
+  let ns=0,nb=0;
+  for(const o of list){o.big=o.hs.some(h=>h.big);
+    if(o.big){o.name=BIG_NAMES[nb%BIG_NAMES.length]+(nb>=BIG_NAMES.length?' '+(1+Math.floor(nb/BIG_NAMES.length)):'');nb++;}
+    else{o.name=HOOD_NAMES[ns%HOOD_NAMES.length]+(ns>=HOOD_NAMES.length?' '+(1+Math.floor(ns/HOOD_NAMES.length)):'');ns++;}}
   return hoodCache.list=list;
 }
 function hoodPath(hs,r,w){   // a soft blob around a group: circles around homes, joined to close neighbours
@@ -2475,11 +2494,12 @@ function render(dt){
     for(const o of hoods()){
       const xs=o.hs.map(h=>X(h.i)+.5),wy=Math.min(...o.hs.map(h=>Y(h.i)))-.62,wx=(Math.min(...xs)+Math.max(...xs))/2;
       const a=Math.min(1,...o.hs.map(h=>pop((RT-h.born)/.8)));if(a<.05)continue;
+      ctx.font=(o.big?'900 12px':'800 11px')+' Nunito, system-ui, sans-serif';   // large neighbourhoods get a slightly bigger name
       const sx=(wx-camX)*Z+VCX,sy=(wy-camY)*Z+VCY,mt=ctx.measureText(o.name),tw=((mt&&mt.width)||o.name.length*6.5)+16;
       if(sy<topH-10||sy>H-botH+10)continue;
       ctx.globalAlpha=.94*a;ctx.fillStyle='rgba(60,50,30,.12)';rr(sx-tw/2,sy-9,tw,20,10);ctx.fill();
       ctx.fillStyle='#fffdf9';rr(sx-tw/2,sy-10,tw,20,10);ctx.fill();
-      ctx.fillStyle='#5a6068';ctx.fillText(o.name,sx,sy+.5);
+      ctx.fillStyle=o.big?'#3c424a':'#5a6068';ctx.fillText(o.name,sx,sy+.5);
     }
     ctx.restore();
   }
