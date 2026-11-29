@@ -283,7 +283,7 @@ const isDiag=(a,b)=>X(a)!==X(b)&&Y(a)!==Y(b);
 const isMw=(a,b)=>!!(S&&S.mwAdj&&S.mwAdj[a]&&S.mwAdj[a].has(b));
 const elen=(a,b)=>isMw(a,b)?Math.hypot(X(a)-X(b),Y(a)-Y(b)):isDiag(a,b)?SQ2:1;
 const MWSPEED=2.1,MWMIN=2,MWMAX=9;
-const K=(a,b)=>a*1024+b;
+const K=(a,b)=>a*4096+b;   // edge key (worlds up to 4096 tiles)
 const mid=(a,b)=>[(X(a)+X(b))/2+.5,(Y(a)+Y(b))/2+.5];
 
 let musicOn=true,heatOn=false,edits=0,undoStack=[],preSnap=null,preEdits=0;
@@ -1160,6 +1160,13 @@ function step(dt){
     let done=false;
     if(S.wantColor&&(!S.endless||S.ready)){const m=unlockColor();if(m){toast(m);done=true;}}
     if(!done&&S.town&&S.townFull&&S.ready&&townSite()){const c=ri(0,S.colors-1);if(spawnDest(c)){spawnHouse(c,true);done=true;}}   // a full town: open the next one
+    if(!done&&S.town&&S.townFull&&S.ready){   // no room for another town yet: the newest town picks up colours it doesn't have
+      const t=S.towns.length-1;
+      if(townHomes(t)<townCap(t)){
+        const have=new Set(S.dests.filter(d=>townOf(d.i)===t).map(d=>d.color)),miss=[];for(let k=0;k<S.colors;k++)if(!have.has(k))miss.push(k);
+        if(miss.length){const c=miss[ri(0,miss.length-1)];if(spawnDest(c)){spawnHouse(c,true);S.townFull=false;done=true;}}
+      }
+    }
     for(let k=0;k<S.colors&&!done;k++){
       const hc=S.houses.filter(h=>h.color===k).length,dc=S.dests.filter(d=>d.color===k).length;
       if(dc===0){if(spawnDest(k)){for(let n=hc;n<2;n++)spawnHouse(k,true);toast('New colour: '+NAMES[k]);}done=true;}   // repair: colour with no building
@@ -1235,7 +1242,7 @@ function serialize(){
 }
 function validSave(o){
   const c=o&&o.cols!==undefined?o.cols:8;   // saves from before the bigger world are 8 wide
-  return o&&o.v===1&&Number.isInteger(o.rows)&&o.rows>=8&&o.rows<=42&&Number.isInteger(c)&&c>=6&&c<=24&&typeof o.water==='string'&&o.water.length===c*o.rows&&Array.isArray(o.houses)&&Array.isArray(o.dests)&&o.dests.length>0;
+  return o&&o.v===1&&Number.isInteger(o.rows)&&o.rows>=8&&o.rows<=64&&Number.isInteger(c)&&c>=6&&c<=40&&typeof o.water==='string'&&o.water.length===c*o.rows&&Array.isArray(o.houses)&&Array.isArray(o.dests)&&o.dests.length>0;
 }
 function loadGame(o){
   const city=o.daily&&/^\d{4}-\d\d-\d\d$/.test(o.daily)?dailyCity(o.daily):cityById(o.city);
@@ -1541,12 +1548,12 @@ function unlockColor(){
   S.wantColor=false;S.colors++;spawnHouse(c,true);spawnHouse(c,true);
   return 'New colour: '+NAMES[c];
 }
-const MAXC=17,MAXC_TOWN=23;   // the world keeps growing until it is this wide (builder mode: wider, for separate towns)
+const MAXC=17,MAXC_TOWN=33;   // the world keeps growing until it is this wide (builder mode: wider, for separate towns)
 function growWorld(){
   const oc=COLS,orr=ROWS,on=N,nc=Math.min(S.town?MAXC_TOWN:MAXC,oc+2);
   if(nc===oc)return false;
   const nr=Math.max(orr+2,Math.round(nc*orr/oc)),ox=Math.floor((nc-oc)/2),oy=Math.floor((nr-orr)/2);
-  if(nc*nr>1000)return false;
+  if(nc*nr>(S.town?2000:1000))return false;   // builder mode: room for more towns
   const map=i=>i<0?-1:(((i/oc)|0)+oy)*nc+(i%oc)+ox;
   const city=cityById(S.city);
   // old state
@@ -2011,7 +2018,7 @@ cv.addEventListener('pointermove',e=>{
   const p=ptrs.get(e.pointerId);if(!p)return;p.x=e.clientX;p.y=e.clientY;
   if(camMode==='pinch'&&pinch&&ptrs.size>=2){
     const [a,b]=[...ptrs.values()],bz=baseView()[0];
-    Z=clamp(pinch.z0*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d0,bz,bz*2.6);
+    Z=clamp(pinch.z0*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d0,bz,Math.max(bz*4.5,110));   // zoom in a long way, even on big maps
     camX=pinch.wx-((a.x+b.x)/2-VCX)/Z;camY=pinch.wy-((a.y+b.y)/2-VCY)/Z;clampCam();return;
   }
   if(mwDrag){const [wx,wy]=toWorld(e.clientX,e.clientY);mwDrag.b=cellAtW(wx,wy);mwDrag.ok=mwCheck(mwDrag.a,mwDrag.b);return;}
@@ -2485,7 +2492,7 @@ function render(dt){
     for(const t of S.towns){
       const k=S.towns.indexOf(t),mine=[...S.houses,...S.dests].filter(b=>townOf(b.i)===k);
       const ty=mine.length?Math.min(...mine.map(b=>Y(b.i)))-.62:t.y-TOWN_R-.7,tx=mine.length?(Math.min(...mine.map(b=>X(b.i)))+Math.max(...mine.map(b=>X(b.i))))/2+.5:t.x;
-      const sx=(tx-camX)*Z+VCX,sy=(ty-camY)*Z+VCY-(mine.length?27:0);if(sy<topH-14||sy>H-botH+14)continue;   // one label-height above the top neighbourhood's name
+      const sx=(tx-camX)*Z+VCX,sy=(ty-camY)*Z+VCY-(mine.length?27*clamp((Z-19)/8,0,1):0);if(sy<topH-14||sy>H-botH+14)continue;   // one label-height above the top neighbourhood's name
       const mt=ctx.measureText(t.name),tw=((mt&&mt.width)||t.name.length*8)+24;
       ctx.fillStyle='rgba(60,50,30,.14)';rr(sx-tw/2,sy-11,tw,25,12.5);ctx.fill();
       ctx.fillStyle='#3c424a';rr(sx-tw/2,sy-12.5,tw,25,12.5);ctx.fill();
@@ -2493,7 +2500,8 @@ function render(dt){
     }
     ctx.restore();
   }
-  if(S.town&&!S.over){   // neighbourhood names, above each group (drawn at screen size so they stay readable)
+  const hoodA=clamp((Z-19)/8,0,1);   // zoomed far out on a big map: only town names, neighbourhood names fade in as you zoom
+  if(S.town&&!S.over&&hoodA>0){   // neighbourhood names, above each group (drawn at screen size so they stay readable)
     ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='800 11px Nunito, system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
     for(const o of hoods()){
       const xs=o.hs.map(h=>X(h.i)+.5),wy=Math.min(...o.hs.map(h=>Y(h.i)))-.62,wx=(Math.min(...xs)+Math.max(...xs))/2;
@@ -2501,7 +2509,7 @@ function render(dt){
       ctx.font=(o.big?'900 12px':'800 11px')+' Nunito, system-ui, sans-serif';   // large neighbourhoods get a slightly bigger name
       const sx=(wx-camX)*Z+VCX,sy=(wy-camY)*Z+VCY,mt=ctx.measureText(o.name),tw=((mt&&mt.width)||o.name.length*6.5)+16;
       if(sy<topH-10||sy>H-botH+10)continue;
-      ctx.globalAlpha=.94*a;ctx.fillStyle='rgba(60,50,30,.12)';rr(sx-tw/2,sy-9,tw,20,10);ctx.fill();
+      ctx.globalAlpha=.94*a*hoodA;ctx.fillStyle='rgba(60,50,30,.12)';rr(sx-tw/2,sy-9,tw,20,10);ctx.fill();
       ctx.fillStyle='#fffdf9';rr(sx-tw/2,sy-10,tw,20,10);ctx.fill();
       ctx.fillStyle=o.big?'#3c424a':'#5a6068';ctx.fillText(o.name,sx,sy+.5);
     }
