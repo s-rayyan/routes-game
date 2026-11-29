@@ -105,6 +105,7 @@ h2{font-size:26px;font-weight:900;margin:6px 0 2px}
 .mini{pointer-events:auto;width:42px;height:42px;border-radius:50%;background:var(--card);box-shadow:var(--sh);display:grid;place-items:center;color:var(--ink);transition:background .25s,color .25s,opacity .25s,transform .2s}
 .mini svg{width:20px;height:20px}.mini:active{transform:scale(.92)}
 .mini.on{background:var(--ink);color:#fff}.mini.dim{opacity:.38}
+#bFit{transition:opacity .3s,transform .35s cubic-bezier(.2,1.4,.4,1),background .25s}#bFit.gone{opacity:0;transform:scale(.6);pointer-events:none}
 .row2{display:flex;gap:10px}.row2>*{flex:1}
 .city{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:var(--card);box-shadow:var(--sh);border-radius:20px;padding:12px 14px;margin-top:10px;transition:transform .2s;animation:rise .45s cubic-bezier(.2,1.35,.4,1) both}
 .city:active{transform:scale(.97)}
@@ -202,6 +203,7 @@ body.menu #top,body.menu #tray,body.menu .mini-col,body.menu #growTag,body.menu 
   <button class="mini dim" id="bUndo" aria-label="Undo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9a5 5 0 0 1 0 10h-2"/></svg></button>
   <button class="mini" id="bShop" aria-label="Shop"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h2.2l2.3 11h10.2l2.1-7.5H6.4"/><circle cx="9.5" cy="19" r="1.5"/><circle cx="16.5" cy="19" r="1.5"/></svg></button>
   <button class="mini" id="bHeat" aria-label="Traffic view"><svg viewBox="0 0 24 24" fill="none" stroke-linecap="round"><path d="M4 18c3-8 13-8 16 0" stroke="#5fc28e" stroke-width="3"/><path d="M8.2 11.4c2.4-2 5.2-2 7.6 0" stroke="#f2c14e" stroke-width="3"/><path d="M12 18l3-6" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="18" r="1.8" fill="currentColor"/></svg></button>
+  <button class="mini gone" id="bFit" aria-label="Show the whole map"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4H4v5M15 4h5v5M9 20H4v-5M15 20h5v-5"/></svg></button>
 </div>
 <div id="targetTag"></div>
 <div id="pausedTag">Paused · build freely</div>
@@ -1715,7 +1717,7 @@ function showHelp(){
   openModal('<div class="kicker">How to play</div><ul class="tips"><li><i>'+ICON.road+'</i>Drag from a house&rsquo;s driveway to the building of the same colour.</li>'+
     '<li><i>'+ic('again','tip')+'</i>Tap a house or shop, or drag out of it, to turn its driveway. Houses can even face diagonally.</li>'+
     '<li><i>'+ic('move','tip')+'</i>Hold a house or shop until the ring fills, then drag it somewhere new. It hooks onto the nearest road.</li>'+
-    '<li><i>'+ic('zoom','tip')+'</i>Touch the map to zoom in. Pinch to pan and zoom, and tap empty ground to zoom back out.</li>'+
+    '<li><i>'+ic('zoom','tip')+'</i>Touch the map to zoom in. Pinch to pan and zoom (let go mid-swipe to glide), and tap the corners button to see the whole map. In Builder mode, tap a town&rsquo;s name to fly there.</li>'+
     '<li><i>'+ICON.bridge+'</i>Drag across water to build a bridge.</li>'+
     '<li><i>'+ICON.mway+'</i>Earn motorways, lights and roundabouts weekly, or buy them with road tiles in the shop.</li>'+
     '<li><i>'+ICON.erase+'</i>Erase roads to get the tiles back, or tap undo.</li>'+
@@ -1891,6 +1893,7 @@ $('tBridge').onclick=()=>{audio();if(S.bridges<1){showShop('bridge');return;}ani
 $('bUndo').onclick=()=>{audio();undo();};
 $('bShop').onclick=()=>{audio();showShop();};
 $('growTag').onclick=()=>{audio();showProblem();};
+$('bFit').onclick=()=>{audio();glide=null;focus=null;camMode='idle';tone(LOWP[1]*2,.18,.02,0,'triangle');};
 $('bHeat').onclick=()=>{audio();heatOn=!heatOn;$('bHeat').classList.toggle('on',heatOn);toast(heatOn?'Traffic view: red roads are jammed':'Traffic view off');};
 let pauseHint=false;
 function setPaused(p){
@@ -1930,7 +1933,9 @@ function clampCam(){
   let lo=B.x0-.5-m+VCX/Z,hi=B.x1+.5+m-(W-VCX)/Z;camX=lo>hi?bv[1]:clamp(camX,lo,hi);
   lo=B.y0-.4-m+(VCY-topH)/Z;hi=B.y1+.4+m-(H-botH-VCY)/Z;camY=lo>hi?bv[2]:clamp(camY,lo,hi);
 }
+let fitShown=false;
 function updateCam(dt){
+  {const on=!!S&&!S.over&&(camMode==='hold'||camMode==='focus'||camMode==='pinch'||(camMode==='draw'&&Z>baseView()[0]*1.08));if(on!==fitShown){fitShown=on;$('bFit').classList.toggle('gone',!on);}}
   for(const k of ['x0','y0','x1','y1'])S.DB[k]=damp(S.DB[k],S.B[k],2.4,dt);
   const [bz,bx,by]=baseView();
   if(camMode==='draw'){
@@ -1948,12 +1953,18 @@ function updateCam(dt){
     const k=1-Math.exp(-6*dt);Z+=(focus.z-Z)*k;camX+=(focus.x-camX)*k;camY+=(focus.y-camY)*k;clampCam();
     if(RT-focus.t>1.1){camMode='hold';holdT=HOLD+3;}
   }else if(camMode==='pinch'){clampCam();}
-  else if(camMode==='hold'){clampCam();}   // stays where you left it until you tap empty space or pinch back out
+  else if(camMode==='hold'){
+    if(glide){camX+=glide.vx*dt;camY+=glide.vy*dt;const f=Math.exp(-3.2*dt);glide.vx*=f;glide.vy*=f;
+      const ox=camX,oy=camY;clampCam();if(ox!==camX)glide.vx=0;if(oy!==camY)glide.vy=0;   // stops at the edge
+      if(Math.hypot(glide.vx,glide.vy)*Z<12)glide=null;}
+    else clampCam();
+  }   // stays where you left it until you tap empty space or pinch back out
   else if(camMode==='over'&&S.overD){const d=S.overD;Z=damp(Z,bz*1.6,1.8,dt);camX=damp(camX,X(d.i)+.5,1.8,dt);camY=damp(camY,Y(d.i)+.5,1.8,dt);}
   else{Z=damp(Z,bz,3.5,dt);camX=damp(camX,bx,3.5,dt);camY=damp(camY,by,3.5,dt);}
 }
 
 /* ---------- input ---------- */
+let glide=null;
 const ptrs=new Map();let tapZoom=false,mwDrag=null,pinch=null,drawing=false,armed=false,pend=null,lastCur=-1,prevCur=-1,skipB=-1;
 const toWorld=(sx,sy)=>[camX+(sx-VCX)/Z,camY+(sy-VCY)/Z];
 const cellAtW=(wx,wy)=>{const x=Math.floor(wx),y=Math.floor(wy);return x<0||y<0||x>=COLS||y>=ROWS?-1:y*COLS+x;};
@@ -2014,7 +2025,7 @@ function stroke(){
   after();
 }
 cv.addEventListener('pointerdown',e=>{
-  audio();if(blocked())return;
+  audio();glide=null;if(blocked())return;
   if(ptrs.size===0)beginEdit();
   try{cv.setPointerCapture(e.pointerId);}catch(_){}
   ptrs.set(e.pointerId,{x:e.clientX,y:e.clientY});
@@ -2022,7 +2033,7 @@ cv.addEventListener('pointerdown',e=>{
     if(drawing&&preSnap&&edits!==preEdits&&RT-(pend?pend.t0:anc.t)<.45){revertTo(preSnap);edits=preEdits;}
     endStroke();camMode='pinch';
     const [a,b]=[...ptrs.values()],[wx,wy]=toWorld((a.x+b.x)/2,(a.y+b.y)/2);
-    pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,z0:Z,wx,wy};return;
+    pinch={d0:Math.hypot(a.x-b.x,a.y-b.y)||1,z0:Z,wx,wy,mx:(a.x+b.x)/2,my:(a.y+b.y)/2,lt:performance.now(),vx:0,vy:0};return;
   }
   if(ptrs.size>2)return;
   const [wx,wy]=toWorld(e.clientX,e.clientY),c=cellAtW(wx,wy);
@@ -2042,7 +2053,10 @@ cv.addEventListener('pointermove',e=>{
   if(camMode==='pinch'&&pinch&&ptrs.size>=2){
     const [a,b]=[...ptrs.values()],bz=baseView()[0];
     Z=clamp(pinch.z0*Math.hypot(a.x-b.x,a.y-b.y)/pinch.d0,bz,Math.max(bz*4.5,110));   // zoom in a long way, even on big maps
-    camX=pinch.wx-((a.x+b.x)/2-VCX)/Z;camY=pinch.wy-((a.y+b.y)/2-VCY)/Z;clampCam();return;
+    camX=pinch.wx-((a.x+b.x)/2-VCX)/Z;camY=pinch.wy-((a.y+b.y)/2-VCY)/Z;clampCam();
+    {const now=performance.now(),dt=(now-pinch.lt)/1000,mx=(a.x+b.x)/2,my=(a.y+b.y)/2;   // how fast the fingers are sliding, for the glide
+     if(dt>.004){const k=Math.min(1,dt/.05);pinch.vx+=((mx-pinch.mx)/dt-pinch.vx)*k;pinch.vy+=((my-pinch.my)/dt-pinch.vy)*k;pinch.mx=mx;pinch.my=my;pinch.lt=now;}}
+    return;
   }
   if(mwDrag){const [wx,wy]=toWorld(e.clientX,e.clientY);mwDrag.b=cellAtW(wx,wy);mwDrag.ok=mwCheck(mwDrag.a,mwDrag.b);return;}
   if(moving){const [wx,wy]=toWorld(e.clientX,e.clientY);moving.wx=wx;moving.wy=wy;const c=cellAtW(wx,wy-LIFT);if(c!==moving.to){moving.to=c;moving.ok=canMove(moving.b,c);if(moving.ok&&c!==moving.b.i)tone(LOWP[ri(3,6)]*2,.08,.012,0,'triangle');}return;}
@@ -2058,11 +2072,18 @@ cv.addEventListener('pointermove',e=>{
 });
 function up(e){
   if(!ptrs.has(e.pointerId))return;ptrs.delete(e.pointerId);
-  if(camMode==='pinch'){if(ptrs.size<2){pinch=null;camMode=Z<=baseView()[0]*1.06?'idle':'hold';}return;}
+  if(camMode==='pinch'){if(ptrs.size<2){
+      const P=pinch;pinch=null;camMode=Z<=baseView()[0]*1.06?'idle':'hold';
+      if(P&&camMode==='hold'&&performance.now()-P.lt<90&&Math.hypot(P.vx,P.vy)>140)glide={vx:-P.vx/Z,vy:-P.vy/Z};   // let go mid-swipe: keep sliding
+    }return;}
   if(mwDrag){const m=mwDrag;mwDrag=null;if(ptrs.size===0&&m.b!==m.a)placeMw(m.a,m.b);endEdit();return;}
   if(moving){const m=moving;moving=null;
     if(m.to!==m.b.i){if(m.ok&&doMove(m.b,m.to)){}else{sfx.deny();m.b.noT=RT;toast('It can’t go there');}}
     preSnap=null;if(ptrs.size===0)endStroke();return;}
+  if(ptrs.size===0&&drawing&&!armed&&pend&&RT-pend.t0<TAP_MS){   // tapped a town's name: fly there
+    const r=townRects.find(r=>pend.sx>=r.x0&&pend.sx<=r.x1&&pend.sy>=r.y0&&pend.sy<=r.y1);
+    if(r){endStroke();endEdit();flyToTown(r.t);return;}
+  }
   if(ptrs.size===0&&drawing&&!armed&&pend){
     // a tap (no drag)
     const c=pend.c;
@@ -2070,7 +2091,6 @@ function up(e){
     if(tool==='road'&&c>=0&&S.bld[c]){if(quick){tapTurn(S.bld[c]);after();}}   // a slow press does nothing (holding longer picks it up)
     else if(tool==='erase'&&c>=0&&S.road[c]){apply(c);after();}
     else if(tool==='erase'){fing.x=pend.sx;fing.y=pend.sy;armed=true;stroke();}
-    else if(pend.zoomed&&(c<0||!inB(c)||(!S.road[c]&&!S.bld[c])))zoomOut();
     else if(!pend.zoomed)tapZoom=true;   // tap while zoomed out: finish zooming in there
   }
   if(ptrs.size===0){endStroke();endEdit();if(tapZoom){tapZoom=false;camMode='draw';}}
@@ -2362,7 +2382,14 @@ function hoodPath(hs,r,w){   // a soft blob around a group: circles around homes
   ctx.fill();ctx.beginPath();for(const a of hs)for(const b of hs)if(a.i<b.i&&md(a.i,b.i)<=GROUP_LINK){ctx.moveTo(X(a.i)+.5,Y(a.i)+.5);ctx.lineTo(X(b.i)+.5,Y(b.i)+.5);}
   ctx.lineWidth=w;ctx.stroke();
 }
-let focus=null,flash=null,probN=0;
+let focus=null,flash=null,probN=0,townRects=[];
+function flyToTown(t){
+  const mine=[...S.houses,...S.dests,...(S.hubs||[])].filter(b=>townOf(b.i)===t);if(!mine.length)return;
+  let x0=1e9,x1=-1e9,y0=1e9,y1=-1e9;for(const b of mine){x0=Math.min(x0,X(b.i));x1=Math.max(x1,X(b.i)+1);y0=Math.min(y0,Y(b.i));y1=Math.max(y1,Y(b.i)+1);}
+  const [bz]=baseView(),aH=H-topH-botH,z=clamp(Math.min(W/(x1-x0+2),aH/(y1-y0+2.6)),bz,Math.max(bz*4.5,110)),cx=(x0+x1)/2,cy=(y0+y1)/2;
+  glide=null;focus={x:cx,y:cy-(VCY-(topH+(H-botH))/2)/z,z,t:RT};camMode='focus';
+  tone(LOWP[4]*2,.22,.025,0,'triangle');later(()=>tone(LOWP[6]*2,.3,.022,0,'triangle'),90);
+}
 function showProblem(){
   if(!S||!S.probs||!S.probs.length)return;
   const q=S.probs[probN++%S.probs.length],x=q.b?X(q.b.i)+.5:q.x,y=q.b?Y(q.b.i)+.5:q.y;
@@ -2533,7 +2560,8 @@ function render(dt){
   const needy=S.over?[]:[...S.dests.filter(d=>d.unT&&RT-d.unT>4),...S.houses.filter(h=>h.unT&&RT-h.unT>4)].map(b=>[(X(b.i)+.5-camX)*Z+VCX,(Y(b.i)+.5-camY)*Z+VCY]);
   if(flash&&RT-flash.t<2.6)needy.push([(flash.x-camX)*Z+VCX,(flash.y-camY)*Z+VCY]);
   const covers=(sx,sy,tw,th)=>needy.some(([x,y])=>Math.abs(x-sx)<tw/2+Z*.5&&Math.abs(y-sy)<th/2+Z*.5);   // a label over something you need to find
-  if(S.town&&!S.over&&S.towns&&S.towns.length){   // town names, at the top of each town
+  townRects=[];
+  if(S.town&&!S.over&&S.towns&&S.towns.length){   // town names, at the top of each town (tap one to fly there)
     ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='900 13px Nunito, system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
     for(const t of S.towns){
       const k=S.towns.indexOf(t),mine=[...S.houses,...S.dests].filter(b=>townOf(b.i)===k);
@@ -2544,6 +2572,7 @@ function render(dt){
       ctx.fillStyle='rgba(60,50,30,.14)';rr(sx-tw/2,sy-11,tw,25,12.5);ctx.fill();
       ctx.fillStyle='#3c424a';rr(sx-tw/2,sy-12.5,tw,25,12.5);ctx.fill();
       ctx.fillStyle='#fff';ctx.fillText(t.name,sx,sy+.5);
+      townRects.push({x0:sx-tw/2-8,x1:sx+tw/2+8,y0:sy-20,y1:sy+20,t:k});   // a little bigger than the label, for fingers
     }
     ctx.restore();
   }
@@ -2612,7 +2641,7 @@ function loop(now){
 }
 resize();newGame(false);pendingSave=readLocal();showStart();requestAnimationFrame(loop);
 if(acct&&lbOn())acctPull().then(ok=>{if(ok&&onStart&&startView==='home')showStart();});
-window.__routes={showProblem:()=>showProblem(),get focus(){return focus;},updLinks:()=>{linkT=-9;updLinks();},townHealth:()=>townHealth(),hubTick:()=>hubTick(),placeHub:t=>placeHub(t),hubOf:t=>hubOf(t),townOf:i=>townOf(i),foundTown:()=>foundTown(),townSite:()=>townSite(),townHomes:t=>townHomes(t),mwCheck:(a,b)=>mwCheck(a,b),shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
+window.__routes={flyToTown:t=>flyToTown(t),get townRects(){return townRects;},get glide(){return glide;},showProblem:()=>showProblem(),get focus(){return focus;},updLinks:()=>{linkT=-9;updLinks();},townHealth:()=>townHealth(),hubTick:()=>hubTick(),placeHub:t=>placeHub(t),hubOf:t=>hubOf(t),townOf:i=>townOf(i),foundTown:()=>foundTown(),townSite:()=>townSite(),townHomes:t=>townHomes(t),mwCheck:(a,b)=>mwCheck(a,b),shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
 })();
 </script>
 </body>
