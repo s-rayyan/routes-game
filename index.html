@@ -60,7 +60,8 @@ button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
 #pausedTag{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 100px);transform:translate(-50%,-6px);background:rgba(60,66,74,.86);color:#fff;font-weight:800;font-size:12px;letter-spacing:.6px;padding:6px 14px;border-radius:999px;opacity:0;transition:opacity .3s,transform .4s cubic-bezier(.2,1.4,.4,1);pointer-events:none}
 #pausedTag.show{opacity:1;transform:translate(-50%,0)}
 #growTag{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 150px);transform:translate(-50%,-6px);background:var(--card);color:var(--ink);box-shadow:var(--sh);font-weight:800;font-size:12px;padding:6px 14px;border-radius:999px;opacity:0;transition:opacity .4s,transform .5s cubic-bezier(.2,1.4,.4,1);pointer-events:none;white-space:nowrap}
-#growTag.show{opacity:1;transform:translate(-50%,0)}
+#growTag.show{opacity:1;transform:translate(-50%,0);pointer-events:auto;cursor:pointer}
+#growTag b{margin-left:8px;padding:2px 9px;border-radius:999px;background:var(--ink);color:#fff;font-size:11px;font-weight:800}
 #hint{z-index:20;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 118px);transform:translate(-50%,8px);background:var(--card);color:var(--ink);font-weight:800;font-size:14px;padding:10px 16px;border-radius:999px;box-shadow:var(--sh);opacity:0;transition:opacity .4s,transform .5s cubic-bezier(.2,1.4,.4,1);pointer-events:none;white-space:nowrap}
 #hint.show{opacity:1;transform:translate(-50%,0)}
 #toast{z-index:40;position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 104px);transform:translate(-50%,-10px) scale(.96);background:var(--ink);color:#fff;font-weight:700;font-size:14px;padding:10px 18px;border-radius:999px;opacity:0;transition:opacity .35s,transform .45s cubic-bezier(.2,1.4,.4,1);pointer-events:none;white-space:nowrap;box-shadow:var(--sh)}
@@ -1198,11 +1199,15 @@ function townHealth(){
   const old=S.houses.filter(h=>S.t-(h.bornT??-99)>8);
   const ok=h=>!!route(h.i,b=>b&&b.kind==='d'&&b.color===h.color);
   const linked=old.filter(ok),miss=old.length-linked.length;
-  const lone=S.dests.some(d=>S.t-(d.bornT??-99)>8&&S.houses.some(h=>h.color===d.color)&&!S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d)));   // only if there are homes that could reach it
-  const moving=S.cars.length,stuck=S.cars.filter(c=>c.v<VMAX*.12).length,jam=moving>=6&&stuck>moving*.55,maxed=S.dests.some(d=>d.maxed);
+  const loneL=S.dests.filter(d=>S.t-(d.bornT??-99)>8&&S.houses.some(h=>h.color===d.color)&&!S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d))),lone=loneL.length>0;   // only if there are homes that could reach it
+  const moving=S.cars.length,stuckL=S.cars.filter(c=>c.v<VMAX*.12),stuck=stuckL.length,jam=moving>=6&&stuck>moving*.55,maxedL=S.dests.filter(d=>d.maxed),maxed=maxedL.length>0;
   const was=S.ready;
   S.ready=(old.length?linked.length/old.length:1)>=.8&&!lone&&!jam&&!maxed;
-  S.why=S.ready?'':miss>0&&(old.length?linked.length/old.length:1)<.8?miss+' home'+(miss===1?'':'s')+' need a road':lone?'a shop isn’t connected':maxed?'a shop is maxed out':'traffic is jammed';
+  const homesBad=miss>0&&(old.length?linked.length/old.length:1)<.8;
+  S.why=S.ready?'':homesBad?miss+' home'+(miss===1?'':'s')+' need a road':lone?(loneL.length>1?loneL.length+' shops aren’t':'a shop isn’t')+' connected':maxed?'a shop is maxed out':'traffic is jammed';
+  // where the problem is, so tapping the tag can show it
+  S.probs=S.ready?[]:homesBad?old.filter(h=>!ok(h)).map(b=>({b})):lone?loneL.map(b=>({b})):maxed?maxedL.map(b=>({b})):
+    stuckL.map(c=>{const k=c.p<.5?c.path[c.i]:c.path[c.i+1];return {x:X(k)+.5,y:Y(k)+.5};}).filter((q,n,a)=>a.findIndex(o=>Math.hypot(o.x-q.x,o.y-q.y)<3)===n).slice(0,4);
   if(!was&&S.ready&&S.t>3)toast('Your town is growing again');
 }
 function endGame(d){
@@ -1871,6 +1876,7 @@ $('tLight').onclick=()=>{audio();if(tool==='light'){setTool('road');return;}if(S
 $('tBridge').onclick=()=>{audio();if(S.bridges<1){showShop('bridge');return;}anim('tBridge','bump');toast('Drag a road across water to build a bridge');};
 $('bUndo').onclick=()=>{audio();undo();};
 $('bShop').onclick=()=>{audio();showShop();};
+$('growTag').onclick=()=>{audio();showProblem();};
 $('bHeat').onclick=()=>{audio();heatOn=!heatOn;$('bHeat').classList.toggle('on',heatOn);toast(heatOn?'Traffic view: red roads are jammed':'Traffic view off');};
 let pauseHint=false;
 function setPaused(p){
@@ -1924,6 +1930,9 @@ function updateCam(dt){
     camX=anc.wx-(anc.sx-VCX)/Z;camY=anc.wy-(anc.sy-VCY)/Z;clampCam();
     anc.wx=camX+(anc.sx-VCX)/Z;anc.wy=camY+(anc.sy-VCY)/Z;
     if(drawing&&armed)stroke();
+  }else if(camMode==='focus'&&focus){   // flying to whatever is holding growth back
+    const k=1-Math.exp(-6*dt);Z+=(focus.z-Z)*k;camX+=(focus.x-camX)*k;camY+=(focus.y-camY)*k;clampCam();
+    if(RT-focus.t>1.1){camMode='hold';holdT=HOLD+3;}
   }else if(camMode==='pinch'){clampCam();}
   else if(camMode==='hold'){clampCam();}   // stays where you left it until you tap empty space or pinch back out
   else if(camMode==='over'&&S.overD){const d=S.overD;Z=damp(Z,bz*1.6,1.8,dt);camX=damp(camX,X(d.i)+.5,1.8,dt);camY=damp(camY,Y(d.i)+.5,1.8,dt);}
@@ -2339,8 +2348,18 @@ function hoodPath(hs,r,w){   // a soft blob around a group: circles around homes
   ctx.fill();ctx.beginPath();for(const a of hs)for(const b of hs)if(a.i<b.i&&md(a.i,b.i)<=GROUP_LINK){ctx.moveTo(X(a.i)+.5,Y(a.i)+.5);ctx.lineTo(X(b.i)+.5,Y(b.i)+.5);}
   ctx.lineWidth=w;ctx.stroke();
 }
+let focus=null,flash=null,probN=0;
+function showProblem(){
+  if(!S||!S.probs||!S.probs.length)return;
+  const q=S.probs[probN++%S.probs.length],x=q.b?X(q.b.i)+.5:q.x,y=q.b?Y(q.b.i)+.5:q.y;
+  const [bz]=baseView(),z=Math.max(Z,clamp(W/8,bz*1.3,Math.max(bz*4.5,110)));   // about 8 tiles across: close enough to see it, wide enough to see where it is
+  focus={x,y:y-(VCY-(topH+(H-botH))/2)/z,z,t:RT};camMode='focus';flash={x,y,t:RT};
+  tone(LOWP[3]*2,.25,.03,0,'triangle');
+}
 function updLinks(){   // which houses can't reach a shop of their colour yet
   if(!S||RT-linkT<.5)return;linkT=RT;
+  for(const d of S.dests){const ok=!S.houses.some(h=>h.color===d.color)||S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d));
+    if(ok)d.unT=0;else if(!d.unT)d.unT=RT;}
   for(const h of S.houses){const ok=!!route(h.i,b=>b&&b.kind==='d'&&b.color===h.color);
     if(ok)h.unT=0;else if(!h.unT)h.unT=RT;}
 }
@@ -2485,8 +2504,21 @@ function render(dt){
     ctx.save();ctx.globalAlpha=a;ctx.strokeStyle=PAL[h.color].c;ctx.lineWidth=.055;ctx.setLineDash([.13,.1]);ctx.lineDashOffset=-RT*.3;
     circ(X(h.i)+.5,Y(h.i)+.5,.5);ctx.stroke();ctx.restore();
   }
+  if(!S.over)for(const d of S.dests){   // a shop no home of its colour can reach: same dashed ring, a bit bigger
+    if(!d.unT||RT-d.unT<4||(moving&&moving.b===d))continue;
+    const a=Math.min(1,(RT-d.unT-4)/.6)*(.6+.25*Math.sin(RT*3.2+d.i));
+    ctx.save();ctx.globalAlpha=a;ctx.strokeStyle=PAL[d.color].c;ctx.lineWidth=.07;ctx.setLineDash([.16,.11]);ctx.lineDashOffset=-RT*.3;
+    circ(X(d.i)+.5,Y(d.i)+.5,.74);ctx.stroke();ctx.restore();
+  }
+  if(flash&&RT-flash.t<2.6){   // "here it is": three pulses where the problem is
+    const k=(RT-flash.t)%.85/.85,f=1-Math.max(0,(RT-flash.t-1.75)/.85);
+    ctx.save();ctx.strokeStyle='#3c424a';ctx.globalAlpha=(1-k)*.85*f;ctx.lineWidth=.09;circ(flash.x,flash.y,.6+1.1*easeOut(k));ctx.stroke();ctx.restore();
+  }
   for(const d of S.dests)drawPins(d,dt);
   for(const v of S.hubs||[])drawPins(v,dt);
+  const needy=S.over?[]:[...S.dests.filter(d=>d.unT&&RT-d.unT>4),...S.houses.filter(h=>h.unT&&RT-h.unT>4)].map(b=>[(X(b.i)+.5-camX)*Z+VCX,(Y(b.i)+.5-camY)*Z+VCY]);
+  if(flash&&RT-flash.t<2.6)needy.push([(flash.x-camX)*Z+VCX,(flash.y-camY)*Z+VCY]);
+  const covers=(sx,sy,tw,th)=>needy.some(([x,y])=>Math.abs(x-sx)<tw/2+Z*.5&&Math.abs(y-sy)<th/2+Z*.5);   // a label over something you need to find
   if(S.town&&!S.over&&S.towns&&S.towns.length){   // town names, at the top of each town
     ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='900 13px Nunito, system-ui, sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';
     for(const t of S.towns){
@@ -2494,6 +2526,7 @@ function render(dt){
       const ty=mine.length?Math.min(...mine.map(b=>Y(b.i)))-.62:t.y-TOWN_R-.7,tx=mine.length?(Math.min(...mine.map(b=>X(b.i)))+Math.max(...mine.map(b=>X(b.i))))/2+.5:t.x;
       const sx=(tx-camX)*Z+VCX,sy=(ty-camY)*Z+VCY-(mine.length?27*clamp((Z-19)/8,0,1):0);if(sy<topH-14||sy>H-botH+14)continue;   // one label-height above the top neighbourhood's name
       const mt=ctx.measureText(t.name),tw=((mt&&mt.width)||t.name.length*8)+24;
+      ctx.globalAlpha=covers(sx,sy,tw,25)?.22:1;
       ctx.fillStyle='rgba(60,50,30,.14)';rr(sx-tw/2,sy-11,tw,25,12.5);ctx.fill();
       ctx.fillStyle='#3c424a';rr(sx-tw/2,sy-12.5,tw,25,12.5);ctx.fill();
       ctx.fillStyle='#fff';ctx.fillText(t.name,sx,sy+.5);
@@ -2509,7 +2542,7 @@ function render(dt){
       ctx.font=(o.big?'900 12px':'800 11px')+' Nunito, system-ui, sans-serif';   // large neighbourhoods get a slightly bigger name
       const sx=(wx-camX)*Z+VCX,sy=(wy-camY)*Z+VCY,mt=ctx.measureText(o.name),tw=((mt&&mt.width)||o.name.length*6.5)+16;
       if(sy<topH-10||sy>H-botH+10)continue;
-      ctx.globalAlpha=.94*a*hoodA;ctx.fillStyle='rgba(60,50,30,.12)';rr(sx-tw/2,sy-9,tw,20,10);ctx.fill();
+      ctx.globalAlpha=.94*a*hoodA*(covers(sx,sy,tw,20)?.22:1);ctx.fillStyle='rgba(60,50,30,.12)';rr(sx-tw/2,sy-9,tw,20,10);ctx.fill();
       ctx.fillStyle='#fffdf9';rr(sx-tw/2,sy-10,tw,20,10);ctx.fill();
       ctx.fillStyle=o.big?'#3c424a':'#5a6068';ctx.fillText(o.name,sx,sy+.5);
     }
@@ -2530,7 +2563,7 @@ function syncHud(force){
   if(force)hud={};
   {const m=!!(modalOpen&&(onStart||S.over));if(hud.menu!==m&&document.body){hud.menu=m;document.body.classList.toggle('menu',m);}}
   {const on=!!(S.endless&&!S.ready&&!S.paused&&!modalOpen&&!S.over),txt=on?'Growth paused · '+S.why:'';
-   if(hud.grow!==txt){hud.grow=txt;const el=$('growTag');if(on)el.textContent=txt;el.classList.toggle('show',on);}}
+   if(hud.grow!==txt){hud.grow=txt;const el=$('growTag');if(on)el.innerHTML=txt.replace(/</g,'&lt;')+(S.probs&&S.probs.length?'<b>Show</b>':'');el.classList.toggle('show',on);}}
   {const tg=S.target&&!modalOpen&&!S.over,el=$('targetTag');
    const txt=!S.target?'':S.beaten?'🏁 Beaten! +'+(S.score-S.target):'🏁 Beat '+S.target+' · '+(S.target-S.score+1)+' to go';
    if(hud.tgt!==txt+tg){hud.tgt=txt+tg;el.textContent=txt;el.classList.toggle('show',!!tg);el.classList.toggle('won',!!S.beaten);}}
@@ -2565,7 +2598,7 @@ function loop(now){
 }
 resize();newGame(false);pendingSave=readLocal();showStart();requestAnimationFrame(loop);
 if(acct&&lbOn())acctPull().then(ok=>{if(ok&&onStart&&startView==='home')showStart();});
-window.__routes={hubTick:()=>hubTick(),placeHub:t=>placeHub(t),hubOf:t=>hubOf(t),townOf:i=>townOf(i),foundTown:()=>foundTown(),townSite:()=>townSite(),townHomes:t=>townHomes(t),mwCheck:(a,b)=>mwCheck(a,b),shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
+window.__routes={showProblem:()=>showProblem(),get focus(){return focus;},updLinks:()=>{linkT=-9;updLinks();},townHealth:()=>townHealth(),hubTick:()=>hubTick(),placeHub:t=>placeHub(t),hubOf:t=>hubOf(t),townOf:i=>townOf(i),foundTown:()=>foundTown(),townSite:()=>townSite(),townHomes:t=>townHomes(t),mwCheck:(a,b)=>mwCheck(a,b),shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
 })();
 </script>
 </body>
