@@ -1107,8 +1107,12 @@ function step(dt){
     h.timer-=dt;
     if(h.timer<=0){
       h.timer=iv*(.8+rnd()*.4);
-      let bd=null,bm=1e9;for(const d of S.dests)if(d.color===h.color){const m=md(d.i,h.i);if(m<bm){bm=m;bd=d;}}
-      if(bd&&!(S.endless&&(bd.maxed||!S.ready)))bd.pending++;   // builder mode: while growth is paused (or this shop is maxed out) no new orders pile up
+      let bd=null,bm=1e9;
+      if(S.endless){   // Builder mode: orders go to a nearby shop with room, so one shop isn't swamped while another sits idle
+        const ht=townOf(h.i);
+        for(const d of S.dests)if(d.color===h.color&&!d.maxed){const m=md(d.i,h.i)+6*d.pending/shopCap(d)+(townOf(d.i)!==ht?8:0);if(m<bm){bm=m;bd=d;}}
+      }else for(const d of S.dests)if(d.color===h.color){const m=md(d.i,h.i);if(m<bm){bm=m;bd=d;}}
+      if(bd&&!(S.endless&&(!S.ready||(!h.home&&rnd()<.55))))bd.pending++;   // builder mode: no new orders while growth is paused; a home whose car is still out usually waits   // builder mode: while growth is paused (or this shop is maxed out) no new orders pile up
     }
     if(!h.home)continue;
     h.retry-=dt;if(h.retry>0)continue;
@@ -1133,8 +1137,8 @@ function step(dt){
     S.cars.push({path:p,i:0,p:0,v:0,color:h.color,house:h,dest:d,ret:false,wait:0,ang:null,born:RT,dead:false,k:K(p[0],p[1]),len:elen(p[0],p[1])});
   }
   for(const d of S.dests){
-    if(d.pending>=shopCap(d))d.stress+=dt/35;else d.stress=Math.max(0,d.stress-dt/18);
-    if(d.stress>=.95)d.maxed=true;else if(d.stress<.5)d.maxed=false;   // full ring = maxed out, until it eases off
+    if(d.pending>=shopCap(d))d.stress+=dt/(S.endless?50:35);else d.stress=Math.max(0,d.stress-dt/(S.endless?12:18));   // Builder mode fills slower and eases faster
+    if(d.stress>=.95)d.maxed=true;else if(d.stress<(S.endless?.6:.5))d.maxed=false;   // full ring = maxed out, until it eases off
     if(d.stress>=1){if(S.endless)d.stress=.999;else{d.stress=1;endGame(d);return;}}   // builder mode never ends
   }
   if(S.endless&&(S.healthT=(S.healthT||0)-dt)<=0){S.healthT=2;townHealth();hubTick();}
