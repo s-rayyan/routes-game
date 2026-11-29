@@ -738,13 +738,26 @@ function spawnDest(color){
   const d={kind:'d',i,door:chooseDoor(i,cxm),color,busy:0,born:RT,pending:0,inbound:0,stress:0,pinN:0,pinA:new Float32Array(8),rip:[]};
   S.bld[i]=d;S.dests.push(d);d.rip.push(RT+.4);sfx.pop();return d;
 }
+function placeHome(i,color,t){
+  const h={kind:'h',i,door:chooseDoor(i,nearShop(i,color)),color,timer:3+rnd()*5,home:true,retry:0,born:RT,bornT:S.t};
+  const nb=S.houses.filter(o=>md(o.i,i)<=GROUP_LINK);h.big=nb.length?nb.some(o=>o.big):NEWBIG;h.town=t;   // joins its group's size, or starts a new one
+  S.bld[i]=h;S.houses.push(h);return h;
+}
+// Builder mode: a shop whose town has no homes of its colour gets one, even while growth is paused
+const homeless=d=>{const t=townOf(d.i);return !S.houses.some(h=>h.color===d.color&&townOf(h.i)===t);};
+function houseOrphans(){
+  for(const d of S.dests){
+    if(S.t-(d.bornT??-99)<5||!homeless(d))continue;
+    const t=townOf(d.i);let i=withTown(t,()=>townHouseIn(d.color,t));
+    if(i<0&&expand())i=withTown(t,()=>townHouseIn(d.color,t));
+    if(i>=0){placeHome(i,d.color,t);sfx.pop();return true;}
+  }
+  return false;
+}
 function spawnHouse(color,urgent){
   if(S.town){
     const i=townHouse(color);
-    if(i>=0){const h={kind:'h',i,door:chooseDoor(i,nearShop(i,color)),color,timer:3+rnd()*5,home:true,retry:0,born:RT,bornT:S.t};
-      const nb=S.houses.filter(o=>md(o.i,i)<=GROUP_LINK);h.big=nb.length?nb.some(o=>o.big):NEWBIG;h.town=LASTTOWN;   // joins its group's size, or starts a new one
-      S.bld[i]=h;S.houses.push(h);return h;}
-    return null;
+    return i>=0?placeHome(i,color,LASTTOWN):null;
   }
   const ds=S.dests.filter(d=>d.color===color),hs=S.houses.filter(h=>h.color===color);
   const dm=c=>ds.length?Math.min(...ds.map(d=>md(c,d.i))):4;
@@ -1159,6 +1172,7 @@ function step(dt){
   if(S.destT<=0){
     S.destT=6;
     let done=false;
+    if(S.town&&houseOrphans())done=true;
     if(S.wantColor&&(!S.endless||S.ready)){const m=unlockColor();if(m){toast(m);done=true;}}
     if(!done&&S.town&&S.townFull&&S.ready&&townSite()){const c=ri(0,S.colors-1);if(spawnDest(c)){spawnHouse(c,true);done=true;}}   // a full town: open the next one
     if(!done&&S.town&&S.townFull&&S.ready){   // no room for another town yet: the newest town picks up colours it doesn't have
@@ -1199,7 +1213,7 @@ function townHealth(){
   const old=S.houses.filter(h=>S.t-(h.bornT??-99)>8);
   const ok=h=>!!route(h.i,b=>b&&b.kind==='d'&&b.color===h.color);
   const linked=old.filter(ok),miss=old.length-linked.length;
-  const loneL=S.dests.filter(d=>S.t-(d.bornT??-99)>8&&S.houses.some(h=>h.color===d.color)&&!S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d))),lone=loneL.length>0;   // only if there are homes that could reach it
+  const loneL=S.dests.filter(d=>S.t-(d.bornT??-99)>8&&!homeless(d)&&!S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d))),lone=loneL.length>0;   // only if its own town has homes of its colour (a homeless shop gets one instead)
   const moving=S.cars.length,stuckL=S.cars.filter(c=>c.v<VMAX*.12),stuck=stuckL.length,jam=moving>=6&&stuck>moving*.55,maxedL=S.dests.filter(d=>d.maxed),maxed=maxedL.length>0;
   const was=S.ready;
   S.ready=(old.length?linked.length/old.length:1)>=.8&&!lone&&!jam&&!maxed;
@@ -2358,7 +2372,7 @@ function showProblem(){
 }
 function updLinks(){   // which houses can't reach a shop of their colour yet
   if(!S||RT-linkT<.5)return;linkT=RT;
-  for(const d of S.dests){const ok=!S.houses.some(h=>h.color===d.color)||S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d));
+  for(const d of S.dests){const ok=(S.town?homeless(d):!S.houses.some(h=>h.color===d.color))||S.houses.some(h=>h.color===d.color&&route(h.i,b=>b===d));
     if(ok)d.unT=0;else if(!d.unT)d.unT=RT;}
   for(const h of S.houses){const ok=!!route(h.i,b=>b&&b.kind==='d'&&b.color===h.color);
     if(ok)h.unT=0;else if(!h.unT)h.unT=RT;}
