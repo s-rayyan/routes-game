@@ -342,3 +342,54 @@ grant execute on function public.routes_login(text, text, uuid, text) to anon, a
 grant execute on function public.routes_logout(uuid, text) to anon, authenticated;
 grant execute on function public.routes_sync_get(uuid, text) to anon, authenticated;
 grant execute on function public.routes_sync_put(uuid, text, jsonb, jsonb, integer, boolean) to anon, authenticated;
+
+-- ============ one saved game per map (added later; safe to run again) ============
+-- One saved game per map (each city, Builder mode, the daily map), synced across devices.
+-- slots = { "<map>": <save> }. A finished game is stored as {"gone": <time>} so it can't come back from an older phone.
+alter table public.routes_saves add column if not exists slots jsonb not null default '{}'::jsonb;
+
+create or replace function public.routes_sync_get(p_id uuid, p_secret text)
+returns json language plpgsql security definer set search_path = public as $$
+declare r routes_saves%rowtype; u text;
+begin
+  if not routes_auth(p_id, p_secret) then raise exception 'not signed in'; end if;
+  select username into u from routes_players where id = p_id;
+  if u is null then return json_build_object('error', 'no account'); end if;
+  select * into r from routes_saves where id = p_id;
+  return json_build_object('username', u, 'save', r.save, 'slots', coalesce(r.slots, '{}'::jsonb), 'stats', r.stats, 'best', coalesce(r.best, 0), 'updated_at', r.updated_at);
+end $$;
+
+drop function if exists public.routes_sync_put(uuid, text, jsonb, jsonb, integer, boolean);
+-- Saves this account's games and stats (stats are merged, never lowered).
+-- With p_slot, p_save goes into that map's slot; without it, into the old single save (older versions of the game).
+-- p_clear (no slot) removes the old single save.
+create or replace function public.routes_sync_put(p_id uuid, p_secret text, p_save jsonb default null, p_stats jsonb default null, p_best integer default null, p_clear boolean default false, p_slot text default null)
+returns json language plpgsql security definer set search_path = public as $$
+declare cur jsonb;
+begin
+  if not routes_auth(p_id, p_secret) then raise exception 'not signed in'; end if;
+  if (select username from routes_players where id = p_id) is null then return json_build_object('error', 'no account'); end if;
+  if p_save is not null and (jsonb_typeof(p_save) <> 'object' or octet_length(p_save::text) > 200000) then raise exception 'save too big'; end if;
+  if p_stats is not null and (jsonb_typeof(p_stats) <> 'object' or octet_length(p_stats::text) > 50000) then raise exception 'stats too big'; end if;
+  if p_slot is not null and p_slot !~ '^[a-z0-9_-]{1,24}$' then raise exception 'bad slot'; end if;
+  insert into routes_saves (id) values (p_id) on conflict do nothing;
+  if p_slot is not null and p_save is not null then
+    select slots into cur from routes_saves where id = p_id;
+    cur := coalesce(cur, '{}'::jsonb) || jsonb_build_object(p_slot, p_save);
+    if (select count(*) from jsonb_object_keys(cur)) > 24 or octet_length(cur::text) > 1500000 then raise exception 'too many saves'; end if;
+    update routes_saves set slots = cur, updated_at = now() where id = p_id;
+  end if;
+  update routes_saves set
+    save  = case when p_slot is not null then save when p_clear then null when p_save is not null then p_save else save end,
+    stats = case when p_stats is null then stats else routes_jmax(stats, p_stats) end,
+    best  = greatest(best, least(coalesce(p_best, 0), 1000000)),
+    updated_at = now()
+  where id = p_id;
+  return json_build_object('ok', true);
+end $$;
+
+revoke all on function public.routes_sync_get(uuid, text) from public;
+revoke all on function public.routes_sync_put(uuid, text, jsonb, jsonb, integer, boolean, text) from public;
+grant execute on function public.routes_sync_get(uuid, text) to anon, authenticated;
+grant execute on function public.routes_sync_put(uuid, text, jsonb, jsonb, integer, boolean, text) to anon, authenticated;
+notify pgrst, 'reload schema';

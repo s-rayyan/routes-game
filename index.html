@@ -113,6 +113,9 @@ h2{font-size:26px;font-weight:900;margin:6px 0 2px}
 .city .sw i{position:absolute;border-radius:50%}
 .city b{display:block;font-size:16px;font-weight:800;color:var(--ink)}.city span{display:block;font-size:12.5px;font-weight:700;color:var(--soft);line-height:1.3}
 .city .bs{margin-left:auto;font-size:13px;font-weight:800;color:var(--ink);text-align:right;white-space:nowrap}
+.city .prog{font-style:normal;color:#3f8f5a}
+.city .over{font-style:normal;font-size:12px;font-weight:800;color:var(--soft);padding:6px 10px;border-radius:999px;background:rgba(60,66,74,.07)}.city .over.arm{background:#e26d5a;color:#fff}
+.mapRow{display:flex;align-items:center;justify-content:space-between;text-align:left;margin-top:8px;padding:12px 20px!important}.mapRow b{display:block;font-size:15px;font-weight:800}.mapRow em{display:block;font-style:normal;font-size:12px;font-weight:700;color:var(--soft)}.mapRow .ic{width:18px;height:18px}
 .city.locked{opacity:.6;box-shadow:none;background:rgba(255,253,249,.55)}.city .bs .ic{width:18px;height:18px;color:var(--soft)}
 .stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:16px;text-align:left}
 .stat{background:var(--card);box-shadow:var(--sh);border-radius:18px;padding:12px 14px}
@@ -406,7 +409,7 @@ function newGame(fresh,opts){
   lastCity=city.id;try{localStorage.setItem('routes-city',city.id);}catch(e){}
   applyPalette(city);
   setupGrid(daily?19:fitRows(WORLD),WORLD);
-  if(fresh)clearSave();
+  if(fresh)clearSave(daily?'daily':city.id);
   const w0=Math.min(COLS,city.town?9:6),h0=Math.min(ROWS,Math.round((city.town?9:6)*ASPECT)),x0=Math.floor((COLS-w0)/2),y0=Math.floor((ROWS-h0)/2);
   S={city:city.id,daily,frames:[],heat:new Float32Array(N),t:0,week:1,weekT:0,score:0,pieces:22,bridges:city.bridges,rounds:1,mways:0,lights:0,colors:1,mw:[],mwAdj:Array.from({length:N},()=>new Set()),ramp:new Uint8Array(N),tl:new Uint8Array(N),tlBorn:new Float32Array(N),seen:{},
     water:new Uint8Array(N),road:new Uint8Array(N),rb:new Uint8Array(N),rbBorn:new Float32Array(N),born:new Float32Array(N),
@@ -1262,13 +1265,37 @@ function endGame(d){
   }
   S.unlocked=CITIES.find(c=>cityUnlocked(c)&&!was.has(c.id))||null;
   saveBest();recordFrame(true);
-  clearSave();
+  clearSave(slotOf(S));
   later(showOver,2000);
 }
 
 /* ---------- saving ---------- */
 const SAVE_KEY='routes-save-v1';
-let onStart=false,pendingSave=null,lastSaveT=-1,cloud=null,cloudDoc=null,statsDoc=null,cloudBusy=false,cloudQueued=null,lastCloudAt=0;
+let onStart=false,lastSaveT=-1,cloud=null,cloudDoc=null,statsDoc=null,cloudBusy=false,lastCloudAt=0;
+/* ---------- one saved game per map ----------
+   Each city, Builder mode and the daily map keep their own game in progress (localStorage 'routes-save:<map>').
+   A finished game leaves {gone:<time>} so an older copy on another phone can't bring it back. */
+const SLOT_PRE='routes-save:';
+const slotOf=o=>o&&o.daily?'daily':((o&&o.city)||'x');
+const stamp=o=>o?(o.gone||o.savedAt||0):0;
+function writeSlot(sl,o){try{localStorage.setItem(SLOT_PRE+sl,JSON.stringify(o));}catch(e){}}
+function readSlots(){
+  const out={};
+  try{
+    for(let k=0;k<localStorage.length;k++){const key=localStorage.key(k);if(!key||key.indexOf(SLOT_PRE)!==0)continue;
+      try{const o=JSON.parse(localStorage.getItem(key));if(o&&(o.gone||validSave(o)))out[key.slice(SLOT_PRE.length)]=o;}catch(e){}}
+    const old=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');   // the single save from older versions: move it into its map's slot
+    if(old){if(validSave(old)){const sl=slotOf(old);if(stamp(old)>stamp(out[sl])){out[sl]=old;writeSlot(sl,old);}}localStorage.removeItem(SAVE_KEY);}
+  }catch(e){}
+  return out;
+}
+function liveSaves(){   // games in progress, most recent first (yesterday's daily map doesn't count)
+  const tk=todayKey();
+  return Object.entries(readSlots()).filter(([k,o])=>!o.gone&&(k!=='daily'||o.daily===tk)).map(([,o])=>o).sort((a,b)=>b.savedAt-a.savedAt);
+}
+const saveLabel=o=>(o.daily?'Daily map':cityById(o.city).name)+' · week '+(o.week|0)+' · '+(o.score|0)+' trips'+(o.og?' · OG':'');
+const saveFor=sl=>liveSaves().find(o=>slotOf(o)===sl)||null;
+function resumeGame(o){audio();onStart=false;try{loadGame(o);}catch(e){newGame(true,o.daily?{daily:o.daily}:{city:o.city});}closeModal();toast(o.daily?'Back to the daily map':'Back to '+cityById(o.city).name);}
 function serialize(){
   const adj=[];for(let i=0;i<N;i++)for(const j of S.adj[i])if(j>i)adj.push(i,j);
   const f=(v,n)=>+v.toFixed(n);
@@ -1326,26 +1353,26 @@ function loadGame(o){
   edgeCars=new Map();occ=new Int16Array(n);ts=1;lastSaveT=S.t;undoStack=[];syncUndo();recordFrame(true);
   setTool('road');setSpeed(S.speed);snapCam();syncHud(true);
 }
-function readLocal(){try{const o=JSON.parse(localStorage.getItem(SAVE_KEY)||'null');return validSave(o)?o:null;}catch(e){return null;}}
-function cloudWrite(o){
-  if(!cloudDoc)return;
-  if(cloudBusy){cloudQueued=o;return;}
+function readLocal(){return liveSaves()[0]||null;}
+const cloudQ=new Map();   // map -> newest save waiting to go up (one upload at a time, latest wins)
+function cloudWrite(sl,o){
+  if(!cloudDoc||!o)return;
+  cloudQ.set(sl,o);if(cloudBusy)return;
+  const [k,v]=cloudQ.entries().next().value;cloudQ.delete(k);
   cloudBusy=true;lastCloudAt=Date.now();
-  const p=o?cloudDoc.set(o):cloudDoc.delete();
-  p.catch(()=>{}).finally(()=>{cloudBusy=false;if(cloudQueued!==null){const q=cloudQueued;cloudQueued=null;cloudWrite(q===0?null:q);}});
+  Promise.resolve().then(()=>cloudDoc.set(v,k)).catch(()=>{}).finally(()=>{cloudBusy=false;if(cloudQ.size){const [k2,v2]=cloudQ.entries().next().value;cloudQ.delete(k2);cloudWrite(k2,v2);}});
 }
 let lastSaveEdits=-1;
 function saveNow(forceCloud){
-  if(!S||S.over||(S.t===lastSaveT&&edits===lastSaveEdits))return;
+  if(!S||S.over||onStart||(S.t===lastSaveT&&edits===lastSaveEdits))return;   // never save the empty map behind the start menu
   lastSaveT=S.t;lastSaveEdits=edits;
-  const o=serialize();
-  try{localStorage.setItem(SAVE_KEY,JSON.stringify(o));}catch(e){}
-  if(cloudDoc&&(forceCloud||Date.now()-lastCloudAt>20000))cloudWrite(o);
+  const o=serialize(),sl=slotOf(o);
+  writeSlot(sl,o);
+  if(cloudDoc&&(forceCloud||Date.now()-lastCloudAt>20000))cloudWrite(sl,o);
 }
-function clearSave(){
-  pendingSave=null;lastSaveT=-1;
-  try{localStorage.removeItem(SAVE_KEY);}catch(e){}
-  if(cloudDoc){if(cloudBusy)cloudQueued=0;else cloudWrite(null);}
+function clearSave(sl){   // this map's game is over (or being replaced): leave a marker so it stays gone everywhere
+  lastSaveT=-1;if(!sl)return;
+  const t={gone:Date.now()};writeSlot(sl,t);if(cloudDoc)cloudWrite(sl,t);
 }
 let statsBusy=false,statsAgain=false;
 function saveBest(){
@@ -1363,10 +1390,13 @@ addEventListener('pagehide',()=>{saveNow(true);saveBest();});
     const [db,user]=await Promise.all([window.claude.use('db'),window.claude.use('user')]);
     if(!db||!user)return;
     const uid=await user.id();if(!uid)return;
-    cloudDoc=db.doc('data/users/'+uid+'/save');statsDoc=db.doc('data/users/'+uid+'/stats');
-    const [sv,st]=await Promise.all([cloudDoc.get(),statsDoc.get()]);
+    const base='data/users/'+uid+'/',legacy=db.doc(base+'save');statsDoc=db.doc(base+'stats');
+    cloudDoc={set:(o,sl)=>db.doc(base+'save-'+sl).set(o)};
+    const slots=['daily',...CITIES.map(c=>c.id)],[sv,st,...sd]=await Promise.all([legacy.get(),statsDoc.get(),...slots.map(k=>db.doc(base+'save-'+k).get())]);
+    const remote={};sd.forEach((d,n)=>{if(d.exists)remote[slots[n]]=d.data();});
+    if(sv.exists){const o=sv.data();if(validSave(o)&&stamp(o)>stamp(remote[slotOf(o)]))remote[slotOf(o)]=o;legacy.delete().catch(()=>{});}
+    mergeSlots(remote);
     if(st.exists){const sd=st.data()||{},b=Math.trunc(+sd.best||0);if(b>best){best=b;try{localStorage.setItem('routes-best',String(best));}catch(e){}}if(sd.stats&&typeof sd.stats==='object'){stats=mergeStats(stats,sd.stats);try{localStorage.setItem('routes-stats',JSON.stringify(stats));}catch(e){}}}
-    if(sv.exists){const o=sv.data();if(validSave(o)&&(!pendingSave||o.savedAt>pendingSave.savedAt)&&onStart){pendingSave=JSON.parse(JSON.stringify(o));}}
     if(onStart&&startView==='home')showStart();
   }catch(e){cloudDoc=null;statsDoc=null;}
 })();
@@ -1391,6 +1421,7 @@ const UIC=(()=>{const g=d=>'<svg viewBox="0 0 24 24" fill="none" stroke="current
   move:g('<path d="M12 3v18M3 12h18M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/>'),
   zoom:g('<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20M8 10.5h5M10.5 8v5"/>'),
   levels:g('<path d="M5 19V14M10 19V10M15 19V7M20 19V4"/>'),
+  plus:g('<path d="M12 5v14M5 12h14"/>'),
   star:g('<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>'),
   flame:g('<path d="M12 21c-3.5 0-6-2.4-6-5.6 0-3.2 2.6-4.6 3.4-8.4 2 1.3 3 3 3 4.6 1-.6 1.6-1.6 1.8-2.8C16.5 10.5 18 12.9 18 15.4 18 18.6 15.5 21 12 21z"/>')};})();
 const ic=(k,cls)=>'<span class="ic'+(cls?' '+cls:'')+'">'+UIC[k]+'</span>';
@@ -1438,11 +1469,19 @@ function lbInit(){
   return lbPromise;
 }
 /* ---------- accounts: same progress on every phone ---------- */
-let acctSyncedAt=0;
+let acctSyncedAt=0,acctPut=null;
+function mergeSlots(remote){   // newest copy of each map wins, on both sides (the game being played right now stays as it is)
+  const local=readSlots(),cur=S&&!S.over&&!onStart?slotOf(S):null;
+  for(const sl of new Set([...Object.keys(local),...Object.keys(remote)])){
+    const a=local[sl],b=remote[sl];
+    if(b&&(b.gone||validSave(b))&&stamp(b)>stamp(a)){if(sl!==cur)writeSlot(sl,b);}
+    else if(a&&stamp(a)>stamp(b))cloudWrite(sl,a);
+  }
+}
 function acctAttach(lb){
   // save/stats writes go to your account (same interface the Claude version uses)
   const put=a=>lb.rpc('routes_sync_put',{p_id:lb.uid,p_secret:lb.secret,...a}).then(r=>{if(r&&r.error)acctLost();else acctSyncedAt=Date.now();return r;},e=>{if(/not signed in/.test(e.message))acctLost();throw e;});
-  cloudDoc={set:o=>put({p_save:o}),delete:()=>put({p_clear:true})};
+  cloudDoc={set:(o,sl)=>put({p_save:o,p_slot:sl})};acctPut=put;
   statsDoc={set:o=>put({p_stats:o.stats,p_best:Math.trunc(+o.best||0)})};
 }
 function acctLost(){   // the login was removed (logged out elsewhere): carry on as a guest
@@ -1458,10 +1497,12 @@ async function acctPull(){
   if(r.stats&&typeof r.stats==='object')stats=mergeStats(stats,r.stats);
   const b=Math.trunc(+r.best||0);if(b>best)best=b;
   try{localStorage.setItem('routes-best',String(best));localStorage.setItem('routes-stats',JSON.stringify(stats));}catch(e){}
-  const local=readLocal(),inGame=S&&!S.over&&!onStart;
-  if(r.save&&validSave(r.save)&&(!local||r.save.savedAt>local.savedAt)){
-    if(!inGame){pendingSave=JSON.parse(JSON.stringify(r.save));try{localStorage.setItem(SAVE_KEY,JSON.stringify(r.save));}catch(e){}}
-  }else if(local){cloudWrite(local);}
+  const remote=Object.assign({},r.slots&&typeof r.slots==='object'?r.slots:{});
+  if(r.save&&typeof r.save==='object'){   // the single save from older versions: fold it into its map, then clear it
+    if(validSave(r.save)&&stamp(r.save)>stamp(remote[slotOf(r.save)]))remote[slotOf(r.save)]=r.save;
+    if(acctPut)acctPut({p_clear:true}).catch(()=>{});
+  }
+  mergeSlots(remote);
   saveBest();acctSyncedAt=Date.now();
   return true;
 }
@@ -1478,7 +1519,7 @@ async function acctSignup(username,password){
   if(r.error)return r.error;
   acct={username:r.username};try{localStorage.setItem('routes-acct',JSON.stringify(acct));}catch(e){}
   acctAttach(lb);
-  const local=readLocal();if(local)cloudWrite(local);
+  mergeSlots({});
   saveBest();acctSyncedAt=Date.now();
   return null;
 }
@@ -1704,21 +1745,28 @@ function openModal(html){try{$('pausedTag').classList.remove('show');$('targetTa
 const m=$('modal');m.innerHTML='<div class="sheet">'+html+'</div>';void m.offsetWidth;m.classList.add('show');modalOpen=true;}
 function closeModal(){$('modal').classList.remove('show');modalOpen=false;if(S)setSpeedUI();}
 let startView='home';
-function cityRow(c,i){
-  const open=cityUnlocked(c),bst=stats.cityBest[c.id]||0,p=c.pal;
+function cityRow(c,i,saves){
+  const open=cityUnlocked(c),bst=stats.cityBest[c.id]||0,p=c.pal,sv=open&&saves?saves.find(o=>!o.daily&&o.city===c.id):null;
   return '<button class="city'+(open?'':' locked')+'" data-city="'+c.id+'" style="animation-delay:'+(i*.05)+'s"><span class="sw" style="background:'+p.land+'"><i style="background:'+p.water+';width:30px;height:30px;left:-8px;bottom:-10px"></i><i style="background:'+p.tree2+';width:12px;height:12px;right:7px;top:7px"></i><i style="background:'+PAL[i%PAL.length].c+';width:12px;height:12px;border-radius:4px;right:14px;bottom:10px"></i></span>'+
-    '<span><b>'+c.name+'</b><span>'+(open?c.desc:'Reach '+c.need[1]+' trips in '+cityById(c.need[0]).name)+'</span></span><span class="bs">'+(open?(bst?bst+' ★':''):ic('lock'))+'</span></button>';
+    '<span><b>'+c.name+'</b><span>'+(open?(sv?'<em class="prog">In progress · week '+(sv.week|0)+(sv.og?' · OG':'')+'</em>':c.desc):'Reach '+c.need[1]+' trips in '+cityById(c.need[0]).name)+'</span></span><span class="bs">'+(open?(sv?'<i class="over" data-city="'+c.id+'">Start over</i>':bst?bst+' ★':''):ic('lock'))+'</span></button>';
 }
 function showCities(){
-  startView='cities';
+  startView='cities';const live=liveSaves();let overArm=null;
   openModal('<div class="kicker">Choose a city</div>'+
     '<button class="ogsw" id="ogSw" role="switch" aria-checked="'+ogMode+'"><span><b>OG mode</b><em>Shops stay put · no moving buildings</em></span><i class="sw'+(ogMode?' on':'')+'"></i></button>'+
-    '<div class="scroll">'+CITIES.map(cityRow).join('')+'</div><button class="link" id="back">Back</button>');
+    '<div class="scroll">'+CITIES.map((c,i)=>cityRow(c,i,live)).join('')+'</div><button class="link" id="back">Back</button>');
   $('ogSw').onclick=()=>{audio();ogMode=!ogMode;try{localStorage.setItem('routes-og',ogMode?'1':'0');}catch(e){}
     $('ogSw').setAttribute('aria-checked',ogMode);$('ogSw').querySelector('.sw').classList.toggle('on',ogMode);toast(ogMode?'OG mode on':'OG mode off');};
   $('modal').querySelectorAll('.city').forEach(b=>b.onclick=()=>{
     const c=cityById(b.dataset.city);if(!cityUnlocked(c)){anim(b.id||'modal','shake');toast('Reach '+c.need[1]+' trips in '+cityById(c.need[0]).name+' to unlock');return;}
+    const sv=live.find(o=>!o.daily&&o.city===c.id);
+    if(sv){startView='home';resumeGame(sv);return;}   // this map has a game going: pick it up
     audio();onStart=false;startView='home';newGame(true,{city:c.id});closeModal();toast(c.name);
+  });
+  $('modal').querySelectorAll('.over').forEach(x=>x.onclick=e=>{   // tap twice to throw away that map's game and start fresh
+    e.stopPropagation();audio();const id=x.dataset.city;
+    if(overArm!==id){overArm=id;x.textContent='Tap again';x.classList.add('arm');later(()=>{if(overArm===id){overArm=null;x.textContent='Start over';x.classList.remove('arm');}},2500);return;}
+    onStart=false;startView='home';newGame(true,{city:id});closeModal();toast(cityById(id).name+' · new game');
   });
   $('back').onclick=()=>showStart();
 }
@@ -1813,23 +1861,26 @@ function showStart(){
   startView='home';
   const tk=todayKey(),dc=dailyCity(tk),db=stats.daily[tk]||0;
   const streak=stats.streak>0&&stats.lastDaily>=prevDay()?stats.streak:0;
+  const live=liveSaves(),dSave=live.find(o=>o.daily===tk);
   openModal('<button class="hello" id="hello"><i style="background:'+PAL[(playerName.charCodeAt(0)||0)%5].c+'">'+esc(playerName[0].toUpperCase())+'</i>Hi, '+esc(playerName)+ic(acct?'cloud':'edit')+'</button>'+
     '<div class="logo">'+PAL.slice(0,5).map((p,i)=>'<i style="background:'+p.c+';animation-delay:'+(i*.12)+'s"></i>').join('')+'</div>'+
     '<h1>Routes</h1><div class="sub">Keep the city moving.</div>'+
     (challenge?'<div class="chal"><b>'+ic('flag')+'A friend scored '+challenge.score+' trips</b><span>on the '+dailyCity(challenge.key).name+' daily map · '+prettyDay(challenge.key)+(stats.daily[challenge.key]?' · your best '+stats.daily[challenge.key]:'')+'</span><button class="primary" id="chal">Accept challenge</button></div>':'')+
     levelHtml(0)+
-    (pendingSave?'<button class="primary" id="cont">'+ic('play')+'Continue</button><div class="best" style="margin-top:8px">'+(pendingSave.daily?'Daily map':cityById(pendingSave.city).name)+' · week '+(pendingSave.week|0)+' · '+(pendingSave.score|0)+' trips</div>':'')+
-    '<button class="'+(pendingSave?'ghost':'primary')+'" id="go">'+(pendingSave?'New game':ic('play')+'Play')+'</button>'+
-    '<button class="ghost" id="daily">'+ic('cal')+'Daily map <em>'+prettyDay(tk)+(db?' · best '+db:'')+'</em>'+(db?'':'<span class="dot"></span>')+'</button>'+
+    (live.length?'<button class="primary" id="cont">'+ic('play')+'Continue</button><div class="best" style="margin-top:8px">'+saveLabel(live[0])+'</div>':'')+
+    (live.length>1?'<div class="kicker" style="margin:16px 0 0">Your other maps</div>'+live.slice(1,5).map((o,n)=>'<button class="ghost mapRow" data-n="'+(n+1)+'"><span><b>'+(o.daily?'Daily map':cityById(o.city).name)+'</b><em>Week '+(o.week|0)+' · '+(o.score|0)+' trips'+(o.og?' · OG':'')+'</em></span>'+ic('play')+'</button>').join(''):'')+
+    '<button class="'+(live.length?'ghost':'primary')+'" id="go">'+(live.length?ic('plus')+'Play another map':ic('play')+'Play')+'</button>'+
+    '<button class="ghost" id="daily">'+ic('cal')+'Daily map <em>'+prettyDay(tk)+(dSave?' · week '+(dSave.week|0):db?' · best '+db:'')+'</em>'+(db||dSave?'':'<span class="dot"></span>')+'</button>'+
     '<div class="row2"><button class="ghost" id="lbBtn">'+ic('trophy')+'Leaderboard</button><button class="ghost" id="stats">'+ic('chart')+'Stats</button></div>'+
     '<button class="link" id="help">'+ic('help')+'How to play</button>'+
     (lbOn()&&!acct?'<button class="link acct-cta" id="acct">'+ic('cloud')+'Log in to save across devices</button>':'')+
     (best||streak?'<div class="best">'+[best?'Best '+(best|0):'',streak?'<span style="display:inline-flex;align-items:center;gap:4px">'+ic('flame')+streak+'-day streak</span>':''].filter(Boolean).join(' · ')+'</div>':''));
   onStart=true;
-  if(pendingSave)$('cont').onclick=()=>{audio();onStart=false;const o=pendingSave;pendingSave=null;try{loadGame(o);}catch(e){newGame(true);}closeModal();toast('Welcome back');};
+  if(live.length)$('cont').onclick=()=>resumeGame(live[0]);
+  $('modal').querySelectorAll('.mapRow').forEach(b=>b.onclick=()=>resumeGame(live[+b.dataset.n]));
   $('go').onclick=()=>{audio();showCities();};
   if(challenge)$('chal').onclick=()=>{audio();onStart=false;const c=challenge;newGame(true,{daily:c.key,target:c.score});closeModal();toast('Beat '+c.score+' trips on this map!');};
-  $('daily').onclick=()=>{audio();onStart=false;newGame(true,{daily:tk});closeModal();toast('Daily map: '+dc.name);};
+  $('daily').onclick=()=>{if(dSave){resumeGame(dSave);return;}audio();onStart=false;newGame(true,{daily:tk});closeModal();toast('Daily map: '+dc.name);};
   $('stats').onclick=()=>{audio();showStats();};
   $('help').onclick=()=>{audio();showHelp();};
   $('hello').onclick=()=>{audio();lbOn()?showAccount(null,showStart):showName(showStart);};
@@ -1842,7 +1893,7 @@ function showPause(){
   openModal('<div class="kicker">Paused</div><h2>Take a breather</h2><div class="sub">'+S.score+' trips · week '+S.week+'</div>'+
     '<button class="primary" id="res">Resume</button><div class="row2"><button class="ghost" id="snd">Sound: '+(soundOn?'On':'Off')+'</button><button class="ghost" id="mus">Music: '+(musicOn?'On':'Off')+'</button></div><div class="row2"><button class="ghost" id="menu">Menu</button><button class="ghost" id="rst">Restart</button></div>');
   $('mus').onclick=()=>{musicOn=!musicOn;try{localStorage.setItem('routes-music',musicOn?'1':'0');}catch(e){}audio();$('mus').textContent='Music: '+(musicOn?'On':'Off');};
-  $('menu').onclick=()=>{lastSaveT=-1;saveNow(true);saveBest();pendingSave=serialize();showStart();};
+  $('menu').onclick=()=>{lastSaveT=-1;saveNow(true);saveBest();showStart();};
   $('res').onclick=()=>{closeModal();S.paused=!!S.menuWasPaused;setSpeedUI();};
   $('snd').onclick=()=>{soundOn=!soundOn;try{localStorage.setItem('routes-snd',soundOn?'1':'0');}catch(e){}audio();$('snd').textContent='Sound: '+(soundOn?'On':'Off');};
   $('rst').onclick=()=>{closeModal();newGame(true,{city:S.city,daily:S.daily});};
@@ -1928,7 +1979,8 @@ $('sPause').onclick=()=>{audio();setPaused(!S.paused);};
 $('sPlay').onclick=()=>{audio();setPaused(false);setSpeed(1);};
 $('sFast').onclick=()=>{audio();setPaused(false);setSpeed(2);};
 $('bMenu').onclick=()=>{audio();if(S&&!S.over&&!modalOpen&&!S.reward)showPause();};
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&S&&!S.over){saveNow(true);if(!modalOpen)showPause();}});
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&S&&!S.over){saveNow(true);if(!modalOpen)showPause();}
+  else if(!document.hidden&&acct&&lbOn()&&Date.now()-acctSyncedAt>15000)acctPull().then(ok=>{if(ok&&onStart&&startView==='home')showStart();});});   // back in the app: pick up what other devices saved
 
 /* ---------- camera ---------- */
 let W=0,H=0,dpr=1,topH=70,botH=100,VCX=0,VCY=0;
@@ -2717,7 +2769,7 @@ function loop(now){
   updateCam(dt);render(dt);syncHud();
   requestAnimationFrame(loop);
 }
-resize();newGame(false);pendingSave=readLocal();showStart();requestAnimationFrame(loop);
+resize();newGame(false);readSlots();showStart();requestAnimationFrame(loop);
 if(acct&&lbOn())acctPull().then(ok=>{if(ok&&onStart&&startView==='home')showStart();});
 window.__routes={comps:f=>comps(f),joined:(a,b)=>joined(a,b,comps()),flyToTown:t=>flyToTown(t),get townRects(){return townRects;},get glide(){return glide;},showProblem:()=>showProblem(),get focus(){return focus;},updLinks:()=>{linkT=-9;updLinks();},townHealth:()=>townHealth(),hubTick:()=>hubTick(),placeHub:t=>placeHub(t),hubOf:t=>hubOf(t),townOf:i=>townOf(i),foundTown:()=>foundTown(),townSite:()=>townSite(),townHomes:t=>townHomes(t),mwCheck:(a,b)=>mwCheck(a,b),shopLv:d=>shopLv(d),shopCap:d=>shopCap(d),arriveCar:c=>arriveCar(c),canMove:(b,t)=>canMove(b,t),doMove:(b,t)=>doMove(b,t),get moving(){return moving;},showShop:k=>showShop(k),SHOP,showLeaderboard:(t)=>showLeaderboard(t),get playerName(){return playerName;},saveName:v=>saveName(v),lbInit:()=>lbInit(),onWeb,get challenge(){return challenge;},readChallenge:()=>readChallenge(),shareText:()=>shareText(),levelOf,get bits(){return bits.length;},growWorld:()=>growWorld(),setPaused:p=>setPaused(p),get blockedNow(){return blocked();},playCity:id=>{onStart=false;startView='home';newGame(true,{city:id});closeModal();},playDaily:k=>{onStart=false;newGame(true,{daily:k});closeModal();},get stats(){return stats;},undo:()=>undo(),beginEdit:()=>beginEdit(),endEdit:()=>endEdit(),get undoN(){return undoStack.length;},nightAmt:()=>nightAmt(),CITIES,cityUnlocked:c=>cityUnlocked(c),todayKey,showCities:()=>showCities(),showStats:()=>showStats(),get heatOn(){return heatOn;},setHeat:v=>{heatOn=v;},tapTurn:h=>tapTurn(h),turnBlock:(h,j)=>turnBlock(h,j),placeMw:(a,b)=>placeMw(a,b),placeLight:c=>placeLight(c),removeMw:m=>removeMw(m),greenFor:(a,b)=>greenFor(a,b),unlockColor:()=>unlockColor(),pickCell:(p,l)=>pickCell(p,l),get armed(){return armed;},turnHouse:(h,j)=>turnHouse(h,j),doorOf:i=>S.bld[i]&&S.bld[i].door,get S(){return S;},get cam(){return [Z,camX,camY,camMode,VCY];},step,apply,connect,erase,route,reroute,after,newGame,setTool,showReward,X,Y,get COLS(){return COLS;},get ROWS(){return ROWS;},get N(){return N;},K,serialize,loadGame,saveNow,readLocal};
 })();

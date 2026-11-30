@@ -37,3 +37,10 @@ The SQL keeps the tables locked. The browser can only call three functions: post
 ## Hosting
 
 Hosted on Render as a static site (`routes-game`), deployed from `main`. Every push goes live automatically.
+
+## Saves and syncing
+
+Every map keeps its own game in progress: each city, Builder mode and the daily map. The start screen continues the one you played last and lists the others under "Your other maps"; picking a city that has a game going resumes it, and "Start over" (tap twice) replaces it.
+
+Games save on the device every 5 seconds. When you're logged in they also go to the cloud at most every 20 seconds while you play, and straight away when you pause, open the menu, finish a week or leave the app. The cloud is read when the app opens, when you log in, and when you come back to the app. For each map the newest copy wins; a finished game leaves a marker so an older copy on another device can't bring it back. The game you're playing right now is never swapped out from under you.
+
