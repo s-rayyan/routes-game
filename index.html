@@ -1739,6 +1739,7 @@ function showHelp(){
     '<li><i>'+ic('again','tip')+'</i>Tap a house or shop, or drag out of it, to turn its driveway. Houses can even face diagonally.</li>'+
     '<li><i>'+ic('move','tip')+'</i>Hold a house or shop until the ring fills, then drag it somewhere new. It hooks onto the nearest road.</li>'+
     '<li><i>'+ic('zoom','tip')+'</i>Touch the map to zoom in. Pinch to pan and zoom (let go mid-swipe to glide), and tap the corners button to see the whole map. In Builder mode, tap a town&rsquo;s name to fly there.</li>'+
+    '<li><i>'+ic('zoom','tip')+'</i>On a computer: scroll to zoom, right-drag (or two-finger scroll) to pan, WASD or arrow keys to move, + and - to zoom, and 0 to see the whole map.</li>'+
     '<li><i>'+ICON.bridge+'</i>Drag across water to build a bridge.</li>'+
     '<li><i>'+ICON.mway+'</i>Earn motorways, lights and roundabouts weekly, or buy them with road tiles in the shop.</li>'+
     '<li><i>'+ICON.erase+'</i>Erase roads to get the tiles back, or tap undo.</li>'+
@@ -1956,6 +1957,7 @@ function clampCam(){
 }
 let fitShown=false;
 function updateCam(dt){
+  keyPan(dt);
   {const on=!!S&&!S.over&&(camMode==='hold'||camMode==='focus'||camMode==='pinch'||(camMode==='draw'&&Z>baseView()[0]*1.08));if(on!==fitShown){fitShown=on;$('bFit').classList.toggle('gone',!on);}}
   for(const k of ['x0','y0','x1','y1'])S.DB[k]=damp(S.DB[k],S.B[k],2.4,dt);
   const [bz,bx,by]=baseView();
@@ -2045,6 +2047,58 @@ function stroke(){
   }
   after();
 }
+/* ---------- computer controls ----------
+   wheel: zoom at the cursor · trackpad pinch: zoom · two-finger trackpad scroll: pan
+   right- or middle-drag: pan (with a glide) · WASD / arrows: pan · + / -: zoom · 0 or F: whole map */
+let mPan=null;
+const zoomAt=(sx,sy,nz)=>{const bz=baseView()[0],[wx,wy]=toWorld(sx,sy);Z=clamp(nz,bz,Math.max(bz*4.5,110));camX=wx-(sx-VCX)/Z;camY=wy-(sy-VCY)/Z;clampCam();glide=null;focus=null;camMode=Z<=bz*1.02?'idle':'hold';};
+cv.addEventListener('contextmenu',e=>e.preventDefault());
+cv.addEventListener('pointerdown',e=>{
+  if(e.pointerType!=='mouse'||e.button===0||blocked())return;
+  e.stopImmediatePropagation();e.preventDefault();audio();glide=null;focus=null;
+  try{cv.setPointerCapture(e.pointerId);}catch(_){}
+  mPan={id:e.pointerId,x:e.clientX,y:e.clientY,cx:camX,cy:camY,lt:performance.now(),lx:e.clientX,ly:e.clientY,vx:0,vy:0};cv.style.cursor='grabbing';
+},true);
+cv.addEventListener('pointermove',e=>{
+  if(!mPan||e.pointerId!==mPan.id)return;e.stopImmediatePropagation();
+  camX=mPan.cx-(e.clientX-mPan.x)/Z;camY=mPan.cy-(e.clientY-mPan.y)/Z;camMode='hold';clampCam();
+  const now=performance.now(),dt=(now-mPan.lt)/1000;
+  if(dt>.004){const k=Math.min(1,dt/.05);mPan.vx+=((e.clientX-mPan.lx)/dt-mPan.vx)*k;mPan.vy+=((e.clientY-mPan.ly)/dt-mPan.vy)*k;mPan.lx=e.clientX;mPan.ly=e.clientY;mPan.lt=now;}
+},true);
+const mPanEnd=e=>{
+  if(!mPan||e.pointerId!==mPan.id)return;e.stopImmediatePropagation();
+  if(performance.now()-mPan.lt<90&&Math.hypot(mPan.vx,mPan.vy)>140)glide={vx:-mPan.vx/Z,vy:-mPan.vy/Z};
+  if(Z<=baseView()[0]*1.02&&!glide)camMode='idle';
+  mPan=null;cv.style.cursor='';
+};
+cv.addEventListener('pointerup',mPanEnd,true);cv.addEventListener('pointercancel',mPanEnd,true);
+cv.addEventListener('wheel',e=>{
+  e.preventDefault();if(blocked()||drawing||moving)return;audio();
+  let dx=e.deltaX,dy=e.deltaY;if(e.deltaMode===1){dx*=16;dy*=16;}else if(e.deltaMode===2){dx*=H;dy*=H;}
+  if(e.ctrlKey||e.metaKey){zoomAt(e.clientX,e.clientY,Z*Math.exp(-dy*.01));return;}   // trackpad pinch (and ctrl/cmd + wheel)
+  const mouseWheel=e.deltaMode===1||(dx===0&&Math.abs(dy)>=50&&Number.isInteger(dy));
+  if(mouseWheel&&!e.shiftKey){zoomAt(e.clientX,e.clientY,Z*Math.exp(-dy*.0016));return;}   // a mouse wheel zooms at the cursor
+  if(e.shiftKey&&dx===0){dx=dy;dy=0;}
+  glide=null;focus=null;camX+=dx/Z;camY+=dy/Z;camMode='hold';clampCam();   // two-finger trackpad scroll (or shift+wheel) pans
+},{passive:false});
+const keysDown=new Set();
+const typing=()=>{const a=document.activeElement;return a&&(a.tagName==='INPUT'||a.tagName==='TEXTAREA'||a.isContentEditable);};
+addEventListener('keydown',e=>{
+  if(typing()||e.ctrlKey||e.metaKey||e.altKey||!S||modalOpen||onStart)return;
+  const k=e.key.toLowerCase();
+  if(['w','a','s','d','arrowup','arrowdown','arrowleft','arrowright'].includes(k)){keysDown.add(k);glide=null;focus=null;e.preventDefault();return;}
+  if(k==='+'||k==='='){zoomAt(W/2,VCY,Z*1.25);e.preventDefault();}
+  else if(k==='-'||k==='_'){zoomAt(W/2,VCY,Z/1.25);e.preventDefault();}
+  else if(k==='0'||k==='f'){glide=null;focus=null;camMode='idle';e.preventDefault();}
+});
+addEventListener('keyup',e=>keysDown.delete(e.key.toLowerCase()));
+addEventListener('blur',()=>keysDown.clear());
+function keyPan(dt){   // WASD / arrows: pan at a steady screen speed, easing in
+  if(!keysDown.size)return;
+  let x=0,y=0;if(keysDown.has('a')||keysDown.has('arrowleft'))x--;if(keysDown.has('d')||keysDown.has('arrowright'))x++;if(keysDown.has('w')||keysDown.has('arrowup'))y--;if(keysDown.has('s')||keysDown.has('arrowdown'))y++;
+  if(!x&&!y)return;const l=Math.hypot(x,y),v=Math.min(W,H)*1.1/Z;
+  camX+=x/l*v*dt;camY+=y/l*v*dt;if(camMode!=='draw'&&camMode!=='pinch')camMode='hold';clampCam();
+}
 cv.addEventListener('pointerdown',e=>{
   audio();glide=null;if(blocked())return;
   if(ptrs.size===0)beginEdit();
@@ -2066,7 +2120,7 @@ cv.addEventListener('pointerdown',e=>{
   drawing=true;armed=false;strokeN=0;lastCell=-1;lastCur=-1;prevCur=-1;skipB=-1;
   pend={c,sx:e.clientX,sy:e.clientY,zoomed,t0:RT};
   if(c>=0&&S.bld[c]&&!S.over&&!S.og){const p=pend,b=S.bld[c];p.holdB=b;p.t0=RT;later(()=>{if(pend===p&&drawing&&!armed&&ptrs.size===1&&S.bld[b.i]===b){const [mx,my]=toWorld(fing.x,fing.y);startMove(b,mx,my);}},HOLD_MS);}
-  anc={wx,wy,sx:e.clientX,sy:e.clientY,z:zoomed?Math.max(Z,bz*1.2):Math.max(bz*1.2,Math.min(bz*1.6,84)),t:RT};
+  anc={wx,wy,sx:e.clientX,sy:e.clientY,z:e.pointerType==='mouse'?Z:zoomed?Math.max(Z,bz*1.2):Math.max(bz*1.2,Math.min(bz*1.6,84)),t:RT};   // a mouse click never zooms by itself
   fing.x=e.clientX;fing.y=e.clientY;camMode='draw';
 });
 cv.addEventListener('pointermove',e=>{
@@ -2112,9 +2166,10 @@ function up(e){
     if(tool==='road'&&c>=0&&S.bld[c]){if(quick){tapTurn(S.bld[c]);after();}}   // a slow press does nothing (holding longer picks it up)
     else if(tool==='erase'&&c>=0&&S.road[c]){apply(c);after();}
     else if(tool==='erase'){fing.x=pend.sx;fing.y=pend.sy;armed=true;stroke();}
-    else if(!pend.zoomed)tapZoom=true;   // tap while zoomed out: finish zooming in there
+    else if(!pend.zoomed&&!(e&&e.pointerType==='mouse'))tapZoom=true;   // tap while zoomed out: finish zooming in there (touch only)
   }
-  if(ptrs.size===0){endStroke();endEdit();if(tapZoom){tapZoom=false;camMode='draw';}}
+  if(ptrs.size===0){endStroke();endEdit();if(tapZoom){tapZoom=false;camMode='draw';}
+    if(e&&e.pointerType==='mouse'&&camMode==='hold'&&Z<=baseView()[0]*1.04)camMode='idle';}
 }
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 document.addEventListener('touchmove',e=>e.preventDefault(),{passive:false});
